@@ -1,0 +1,433 @@
+"use client";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { toast } from "sonner";
+import { z } from "zod";
+import { makeSeed } from "./seed";
+import { applyCommand, type Command } from "./engine";
+import { MODULES, PERMISSIONS, ROLES, type AppState } from "./types";
+const STORAGE_KEY = "casetrack.demo.v1";
+const baseSchema = z.object({
+  version: z.literal(1),
+  seededAt: z.iso.datetime(),
+  currentUserId: z.string(),
+  theme: z.enum(["light", "dark"]),
+  cases: z.array(
+    z.object({
+      id: z.string(),
+      subject: z.string(),
+      receivedAt: z.iso.datetime(),
+      dueAt: z.iso.datetime(),
+      status: z.enum([
+        "New",
+        "Assigned",
+        "In Progress",
+        "Pending",
+        "Endorsed",
+        "Resolved",
+        "Closed",
+        "Reopened",
+      ]),
+      agentId: z.string(),
+      departmentId: z.string(),
+    }),
+  ),
+  employees: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      role: z.enum([
+        "Administrator",
+        "CCR Supervisor",
+        "CCR Agent",
+        "Partner Office Staff",
+        "Management",
+      ]),
+    }),
+  ),
+  settings: z.object({
+    timezone: z.literal("Asia/Manila"),
+    workingDays: z.array(z.number()).min(1),
+  }),
+});
+const recordArray = (fields: Record<string, z.ZodType>) =>
+  z.array(z.object({ id: z.string(), ...fields }));
+const requiredShapes = {
+  departments: recordArray({ name: z.string(), color: z.string() }),
+  offices: recordArray({
+    name: z.string(),
+    contact: z.string(),
+    email: z.string(),
+    phone: z.string(),
+  }),
+  events: recordArray({
+    caseId: z.string(),
+    at: z.iso.datetime(),
+    actorId: z.string(),
+    kind: z.string(),
+    text: z.string(),
+    snapshot: z.object({
+      status: z.string(),
+      agentId: z.string(),
+      departmentId: z.string(),
+      priority: z.string(),
+    }),
+  }),
+  actions: recordArray({
+    caseId: z.string(),
+    title: z.string(),
+    type: z.string(),
+    agentId: z.string(),
+    departmentId: z.string(),
+    priority: z.string(),
+    dueAt: z.iso.datetime(),
+    status: z.string(),
+    notes: z.string(),
+  }),
+  endorsements: recordArray({
+    caseId: z.string(),
+    officeId: z.string(),
+    endorsedBy: z.string(),
+    reason: z.string(),
+    createdAt: z.iso.datetime(),
+    dueAt: z.iso.datetime(),
+    status: z.string(),
+    response: z.string(),
+  }),
+  files: recordArray({
+    caseId: z.string(),
+    name: z.string(),
+    type: z.string(),
+    size: z.number(),
+    dataUrl: z.string(),
+    createdAt: z.iso.datetime(),
+  }),
+  workflows: recordArray({
+    name: z.string(),
+    description: z.string(),
+    trigger: z.string(),
+    field: z.string(),
+    operator: z.string(),
+    value: z.string(),
+    yes: z.array(z.object({ type: z.string(), value: z.string() })),
+    no: z.array(z.object({ type: z.string(), value: z.string() })),
+    active: z.boolean(),
+    createdBy: z.string(),
+    schedule: z.string(),
+  }),
+  executions: recordArray({
+    workflowId: z.string(),
+    caseId: z.string(),
+    at: z.iso.datetime(),
+    trigger: z.string(),
+    result: z.string(),
+    details: z.string(),
+    key: z.string(),
+    simulated: z.boolean(),
+  }),
+  notices: recordArray({
+    userId: z.string(),
+    title: z.string(),
+    text: z.string(),
+    at: z.iso.datetime(),
+    read: z.boolean(),
+    category: z.string(),
+  }),
+  reports: recordArray({
+    config: z.object({
+      name: z.string(),
+      type: z.string(),
+      from: z.string(),
+      to: z.string(),
+      columns: z.array(z.string()),
+      charts: z.boolean(),
+    }),
+    at: z.iso.datetime(),
+    by: z.string(),
+    format: z.string(),
+    rows: z.array(z.record(z.string(), z.union([z.string(), z.number()]))),
+    metrics: z.record(z.string(), z.union([z.string(), z.number()])),
+  }),
+  schedules: recordArray({
+    name: z.string(),
+    type: z.string(),
+    frequency: z.string(),
+    day: z.string(),
+    time: z.string(),
+    recipients: z.string(),
+    format: z.string(),
+    active: z.boolean(),
+  }),
+  processes: recordArray({
+    name: z.string(),
+    description: z.string(),
+    departmentId: z.string(),
+    ownerId: z.string(),
+    status: z.string(),
+    reviewedAt: z.iso.datetime(),
+    asIs: z.array(z.string()),
+    toBe: z.array(z.string()),
+    documents: z.string(),
+    manual: z.string(),
+    problems: z.string(),
+    redundant: z.string(),
+    improvements: recordArray({
+      gap: z.string(),
+      solution: z.string(),
+      ownerId: z.string(),
+      priority: z.string(),
+      dueAt: z.iso.datetime(),
+      status: z.string(),
+    }),
+    revisions: z.array(
+      z.object({ at: z.iso.datetime(), by: z.string(), text: z.string() }),
+    ),
+  }),
+  policies: recordArray({
+    category: z.string(),
+    priority: z.string(),
+    days: z.number().positive(),
+    mode: z.enum(["calendar", "business"]),
+    enabled: z.boolean(),
+  }),
+  audit: recordArray({
+    at: z.iso.datetime(),
+    by: z.string(),
+    text: z.string(),
+  }),
+};
+const settingsSchema = z.object({
+  organization: z.string(),
+  workingDays: z.array(z.number()).min(1),
+  hours: z.number().positive(),
+  productive: z.number().positive(),
+  thresholds: z.tuple([z.number(), z.number(), z.number()]),
+  approachingHours: z.number().positive(),
+  notifications: z.record(z.string(), z.boolean()),
+  reportFooter: z.string(),
+});
+const permissionSchema = z.record(
+  z.enum(ROLES),
+  z.record(z.enum(MODULES), z.array(z.enum(PERMISSIONS))),
+);
+export function validateStored(value: unknown): value is AppState {
+  if (!baseSchema.safeParse(value).success) return false;
+  const s = value as AppState;
+  if (
+    !settingsSchema.safeParse(s.settings).success ||
+    !permissionSchema.safeParse(s.permissions).success
+  )
+    return false;
+  if (
+    !Object.entries(requiredShapes).every(
+      ([key, schema]) => schema.safeParse(s[key as keyof AppState]).success,
+    )
+  )
+    return false;
+  if (
+    !s.cases.every((c) =>
+      [
+        "description",
+        "firstName",
+        "lastName",
+        "email",
+        "phone",
+        "category",
+        "source",
+        "priority",
+      ].every((key) => typeof c[key as keyof typeof c] === "string"),
+    )
+  )
+    return false;
+  if (
+    !s.employees.every(
+      (u) =>
+        typeof u.email === "string" &&
+        typeof u.capacity === "number" &&
+        typeof u.active === "boolean" &&
+        typeof u.schedule === "string",
+    )
+  )
+    return false;
+
+  const arrays = [
+    "departments",
+    "offices",
+    "events",
+    "actions",
+    "endorsements",
+    "files",
+    "workflows",
+    "executions",
+    "notices",
+    "reports",
+    "schedules",
+    "processes",
+    "policies",
+    "categories",
+    "sources",
+    "scenarios",
+    "audit",
+  ] as const;
+  if (!arrays.every((key) => Array.isArray(s[key])) || !s.permissions)
+    return false;
+  const ids = new Set(s.cases.map((c) => c.id));
+  return (
+    ids.size === s.cases.length &&
+    s.employees.some((u) => u.id === s.currentUserId) &&
+    s.endorsements.every((e) => ids.has(e.caseId)) &&
+    s.actions.every((a) => ids.has(a.caseId))
+  );
+}
+interface Context {
+  state: AppState | null;
+  now: number;
+  commit: (command: Command, quiet?: boolean) => { ok: boolean; id?: string };
+  selectedCase: string | null;
+  openCase: (id: string | null) => void;
+  refresh: () => void;
+  reset: () => void;
+  storageError: string;
+  recover: () => void;
+  guide: boolean;
+  setGuide: (open: boolean) => void;
+}
+const AppContext = createContext<Context | null>(null);
+export function AppProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<AppState | null>(null);
+  const ref = useRef<AppState | null>(null);
+  const [now, setNow] = useState(0);
+  const [selectedCase, openCase] = useState<string | null>(null);
+  const [storageError, setStorageError] = useState("");
+  const [guide, setGuide] = useState(false);
+  const replace = useCallback((next: AppState) => {
+    ref.current = next;
+    setState(next);
+    document.documentElement.classList.toggle("dark", next.theme === "dark");
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      setStorageError("");
+    } catch {
+      setStorageError(
+        "Browser storage is full or unavailable. Your changes are available in this session; export them before closing.",
+      );
+    }
+  }, []);
+  useEffect(() => {
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed: unknown = JSON.parse(raw);
+          if (!validateStored(parsed)) {
+            setStorageError(
+              "Saved demo data could not be read. Download a backup or reset the demo to recover.",
+            );
+            return;
+          }
+          ref.current = parsed;
+          setState(parsed);
+          document.documentElement.classList.toggle(
+            "dark",
+            parsed.theme === "dark",
+          );
+        } else replace(makeSeed());
+      } catch {
+        setStorageError(
+          "Saved demo data could not be read. Download a backup or reset the demo to recover.",
+        );
+      }
+      setNow(Date.now());
+    });
+    const timer = setInterval(() => setNow(Date.now()), 60000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [replace]);
+  const commit = useCallback(
+    (command: Command, quiet = false) => {
+      if (!ref.current) return { ok: false };
+      try {
+        const result = applyCommand(ref.current, command);
+        replace(result.state);
+        setNow(Date.now());
+        if (
+          !quiet &&
+          !["theme", "notice.read", "user.switch"].includes(command.type)
+        )
+          toast.success(
+            command.type === "workflow.due"
+              ? "Simulation completed; execution logs updated."
+              : "Changes saved",
+          );
+        return { ok: true, id: result.id };
+      } catch (error) {
+        toast.error(
+          error instanceof Error ? error.message : "Unable to save changes",
+        );
+        return { ok: false };
+      }
+    },
+    [replace],
+  );
+  const reset = () => {
+    replace(makeSeed());
+    openCase(null);
+    setGuide(false);
+    setNow(Date.now());
+    toast.success("Demo data reset");
+  };
+  const recover = () => {
+    const raw = localStorage.getItem(STORAGE_KEY) || "{}";
+    const url = URL.createObjectURL(
+      new Blob([raw], { type: "application/json" }),
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "casetrack-storage-backup.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  return (
+    <AppContext.Provider
+      value={{
+        state,
+        now,
+        commit,
+        selectedCase,
+        openCase,
+        refresh: () => {
+          setNow(Date.now());
+          toast.success("View refreshed from shared demo data");
+        },
+        reset,
+        storageError,
+        recover,
+        guide,
+        setGuide,
+      }}
+    >
+      {children}
+    </AppContext.Provider>
+  );
+}
+export function useApp() {
+  const context = useContext(AppContext);
+  if (!context) throw new Error("AppProvider is required");
+  return context;
+}
+export function useData() {
+  const app = useApp();
+  if (!app.state) throw new Error("Demo data is still loading");
+  return { ...app, state: app.state };
+}

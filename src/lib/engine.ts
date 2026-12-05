@@ -1,0 +1,1123 @@
+import type {
+  AppState,
+  CaseRecord,
+  CaseInput,
+  Status,
+  Module,
+  Permission,
+  ActionItem,
+  Endorsement,
+  Resolution,
+  Workflow,
+  Employee,
+  ProcessDoc,
+  ReportSchedule,
+  Scenario,
+  Settings,
+  SlaPolicy,
+  Office,
+  Attachment,
+  ReportConfig,
+  Report,
+} from "./types";
+import { STATUSES } from "./types";
+import {
+  DAY,
+  addDays,
+  daysOld,
+  iso,
+  localDay,
+  periodRange,
+  slaDeadline,
+} from "./dates";
+import {
+  can,
+  currentUser,
+  isActive,
+  reportData,
+  suggestedAgent,
+  visibleCases,
+  workload,
+} from "./selectors";
+export const uid = (prefix = "id") => prefix + "-" + crypto.randomUUID();
+export const TRANSITIONS: Record<Status, Status[]> = {
+  New: ["Assigned"],
+  Assigned: ["In Progress"],
+  "In Progress": ["Pending", "Endorsed", "Resolved"],
+  Pending: ["In Progress", "Endorsed", "Resolved"],
+  Endorsed: ["In Progress", "Pending", "Resolved"],
+  Resolved: ["Closed", "Reopened"],
+  Closed: ["Reopened"],
+  Reopened: ["In Progress", "Pending", "Endorsed", "Resolved"],
+};
+export type Command =
+  | { type: "case.create"; input: CaseInput }
+  | { type: "case.edit"; id: string; patch: Partial<CaseInput> }
+  | {
+      type: "case.transition";
+      id: string;
+      status: Status;
+      resolution?: Resolution;
+    }
+  | { type: "case.assign"; id: string; agentId: string; departmentId: string }
+  | {
+      type: "case.bulk";
+      ids: string[];
+      status?: Status;
+      agentId?: string;
+      departmentId?: string;
+    }
+  | { type: "note.add"; caseId: string; text: string }
+  | { type: "action.save"; record: ActionItem }
+  | { type: "action.complete"; id: string }
+  | { type: "endorsement.save"; record: Endorsement }
+  | { type: "file.add"; record: Attachment }
+  | { type: "workflow.save"; record: Workflow }
+  | { type: "workflow.delete"; id: string }
+  | { type: "workflow.run"; id: string; caseId: string; at?: string }
+  | { type: "workflow.due"; at: string }
+  | {
+      type: "employee.update";
+      id: string;
+      patch: Pick<Employee, "availability" | "capacity" | "schedule">;
+    }
+  | { type: "user.save"; record: Employee }
+  | { type: "process.save"; record: ProcessDoc }
+  | { type: "schedule.save"; record: ReportSchedule }
+  | { type: "scenario.save"; record: Scenario }
+  | { type: "settings.save"; record: Settings }
+  | { type: "policy.save"; record: SlaPolicy }
+  | { type: "office.save"; record: Office }
+  | { type: "department.save"; record: AppState["departments"][number] }
+  | { type: "catalog.save"; key: "categories" | "sources"; values: string[] }
+  | { type: "permissions.save"; permissions: AppState["permissions"] }
+  | { type: "report.generate"; config: ReportConfig; format: Report["format"] }
+  | { type: "notice.read"; id?: string }
+  | { type: "user.switch"; id: string }
+  | { type: "theme"; theme: "light" | "dark" };
+function requirePermission(
+  s: AppState,
+  module: Module,
+  permission: Permission = "Edit",
+) {
+  if (!can(s, module, permission))
+    throw new Error("Your demo role does not have permission for this action.");
+}
+function accessible(s: AppState, id: string) {
+  const c = visibleCases(s).find((c) => c.id === id);
+  if (!c) throw new Error("This case is not available to your demo role.");
+  return c;
+}
+function event(
+  s: AppState,
+  c: CaseRecord,
+  kind: string,
+  text: string,
+  at: string,
+) {
+  s.events.push({
+    id: uid("event"),
+    caseId: c.id,
+    at,
+    actorId: s.currentUserId,
+    kind,
+    text,
+    snapshot: {
+      status: c.status,
+      agentId: c.agentId,
+      departmentId: c.departmentId,
+      priority: c.priority,
+    },
+  });
+}
+function notice(
+  s: AppState,
+  title: string,
+  text: string,
+  at: string,
+  caseId?: string,
+  userId?: string,
+  category = "Workflows",
+  module?: Module,
+) {
+  if (s.settings.notifications[category] === false) return;
+  s.notices.unshift({
+    id: uid("notice"),
+    userId: userId || s.currentUserId,
+    title,
+    text,
+    at,
+    caseId,
+    module,
+    read: false,
+    category,
+  });
+}
+function validateCase(s: AppState, input: CaseInput, now: string) {
+  if (
+    !input.subject.trim() ||
+    !input.firstName.trim() ||
+    !input.lastName.trim() ||
+    !input.description.trim()
+  )
+    throw new Error("Complete the required case information.");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email))
+    throw new Error("Enter a valid customer email.");
+  if (
+    !["Low", "Medium", "High", "Critical"].includes(input.priority) ||
+    !s.sources.includes(input.source)
+  )
+    throw new Error("Choose a valid priority and source.");
+  if (
+    !s.departments.some((d) => d.id === input.departmentId) ||
+    !s.categories.includes(input.category)
+  )
+    throw new Error("Select a valid department and category.");
+  if (
+    !input.receivedAt ||
+    !Number.isFinite(Date.parse(input.receivedAt)) ||
+    input.receivedAt > now
+  )
+    throw new Error("Date received must not be in the future.");
+  if (
+    input.dueAt &&
+    (!Number.isFinite(Date.parse(input.dueAt)) ||
+      input.dueAt < input.receivedAt)
+  )
+    throw new Error("Deadline must be after the date received.");
+  if (input.agentId) {
+    const u = s.employees.find(
+      (u) => u.id === input.agentId && u.active && u.role === "CCR Agent",
+    );
+    if (!u || u.departmentId !== input.departmentId)
+      throw new Error("Choose an active agent in the assigned department.");
+  }
+}
+function assign(
+  s: AppState,
+  c: CaseRecord,
+  agentId: string,
+  departmentId: string,
+  at: string,
+) {
+  const u = s.employees.find(
+    (u) =>
+      u.id === agentId &&
+      u.active &&
+      u.role === "CCR Agent" &&
+      u.departmentId === departmentId,
+  );
+  if (!u)
+    throw new Error("Select an active agent in the responsible department.");
+  c.agentId = agentId;
+  c.departmentId = departmentId;
+  if (c.status === "New") c.status = "Assigned";
+  s.actions
+    .filter((a) => a.caseId === c.id && a.status === "Pending")
+    .forEach((a) => {
+      a.agentId = agentId;
+      a.departmentId = departmentId;
+    });
+  event(s, c, "assigned", "Assigned to " + u.name, at);
+  notice(s, "Case assigned", c.subject, at, c.id, u.id, "Assignments");
+}
+function transition(
+  s: AppState,
+  c: CaseRecord,
+  status: Status,
+  resolution: Resolution | undefined,
+  at: string,
+) {
+  if (!TRANSITIONS[c.status].includes(status))
+    throw new Error(`Cannot move ${c.status} to ${status}.`);
+  if (status === "Assigned" && !c.agentId)
+    throw new Error("Assign an agent first.");
+  if (
+    status === "Endorsed" &&
+    !s.endorsements.some(
+      (e) => e.caseId === c.id && !["Completed"].includes(e.status),
+    )
+  )
+    throw new Error("Create a linked endorsement first.");
+  if (status === "Resolved") {
+    if (
+      !resolution?.summary.trim() ||
+      !resolution.rootCause.trim() ||
+      !resolution.finalAction.trim()
+    )
+      throw new Error(
+        "Enter a resolution summary, root cause, and final action.",
+      );
+    c.resolution = resolution;
+    c.resolvedAt = at;
+  }
+  if (status === "Closed") {
+    c.closedAt = at;
+    s.actions
+      .filter((a) => a.caseId === c.id && a.status === "Pending")
+      .forEach((a) => {
+        a.status = "Completed";
+        a.completedAt = at;
+      });
+  }
+  if (status === "Reopened") {
+    c.closedAt = undefined;
+  }
+  c.status = status;
+  event(
+    s,
+    c,
+    status === "Resolved"
+      ? "resolved"
+      : status === "Closed"
+        ? "closed"
+        : status === "Reopened"
+          ? "reopened"
+          : "status",
+    "Status changed to " + status,
+    at,
+  );
+}
+function save<T extends { id: string }>(list: T[], record: T) {
+  const index = list.findIndex((x) => x.id === record.id);
+  if (index < 0) list.unshift(record);
+  else list[index] = record;
+}
+function generateReport(
+  s: AppState,
+  config: ReportConfig,
+  format: Report["format"],
+  at: string,
+) {
+  if (
+    !config.name.trim() ||
+    !config.from ||
+    !config.to ||
+    config.from > config.to
+  )
+    throw new Error("Choose a report name and valid date range.");
+  const data = reportData(s, config);
+  const report: Report = {
+    id: uid("report"),
+    config,
+    format,
+    at,
+    by: s.currentUserId,
+    status: "Ready",
+    ...data,
+  };
+  s.reports.unshift(report);
+  notice(
+    s,
+    "Report generated",
+    config.name,
+    at,
+    undefined,
+    undefined,
+    "Reports",
+    "reports",
+  );
+  return report.id;
+}
+function condition(s: AppState, w: Workflow, c: CaseRecord, at: string) {
+  const values: Record<string, string | number> = {
+    "Case category": c.category,
+    "Case priority": c.priority,
+    "Case status": c.status,
+    Department: c.departmentId,
+    "Assigned department": c.departmentId,
+    "Assigned agent": c.agentId,
+    "Case age": daysOld(c.receivedAt, new Date(at).getTime()),
+    "SLA status": !c.sla
+      ? "No policy"
+      : isActive(c.status) && c.dueAt < at
+        ? "Overdue"
+        : "Within SLA",
+    "Employee workload": s.employees.find((u) => u.id === c.agentId)
+      ? workload(
+          s,
+          s.employees.find((u) => u.id === c.agentId)!,
+        ).load
+      : 0,
+    "Endorsement status":
+      s.endorsements.find((e) => e.caseId === c.id)?.status || "None",
+  };
+  if (w.value === "Any") return true;
+  if (w.value === "Unresolved") return isActive(c.status);
+  if (w.operator === "greater than")
+    return Number(values[w.field]) > Number(w.value);
+  return String(values[w.field]) === w.value;
+}
+function executeWorkflow(
+  s: AppState,
+  w: Workflow,
+  c: CaseRecord | undefined,
+  at: string,
+  trigger: string,
+  key: string,
+  simulated: boolean,
+) {
+  if (s.executions.some((e) => e.key === key)) return;
+  let result: "Success" | "Failed" | "Skipped" = "Success",
+    details = "";
+  const backup = structuredClone(s);
+  try {
+    const actions = c ? (condition(s, w, c, at) ? w.yes : w.no) : w.yes;
+    if (!actions.length) {
+      result = "Skipped";
+      details =
+        "Condition did not match and no alternate actions are configured.";
+    }
+    for (const a of actions) {
+      if (a.type === "Generate operational report") {
+        const monday = localDay(
+          new Date(at).getTime() -
+            ((new Date(localDay(at) + "T12:00:00+08:00").getUTCDay() + 6) % 7) *
+              DAY,
+        );
+        generateReport(
+          s,
+          {
+            name: w.name + " · " + localDay(at),
+            type: a.value || "Weekly Performance Report",
+            from: localDay(
+              new Date(monday + "T12:00:00+08:00").getTime() - 7 * DAY,
+            ),
+            to: localDay(new Date(monday + "T12:00:00+08:00").getTime() - DAY),
+            departmentId: "",
+            agentId: "",
+            category: "",
+            status: "",
+            priority: "",
+            columns: [],
+            charts: true,
+          },
+          "CSV",
+          at,
+        );
+      } else {
+        if (!c) throw new Error("Select a case for this action.");
+        if (a.type === "Assign case to agent") {
+          if (!c.agentId || a.value !== "Suggested agent") {
+            const u =
+              a.value === "Suggested agent"
+                ? suggestedAgent(s, c.departmentId)
+                : s.employees.find((u) => u.id === a.value);
+            if (!u)
+              throw new Error("No eligible employee has available capacity.");
+            assign(s, c, u.id, u.departmentId, at);
+          }
+        }
+        if (a.type === "Change case priority") {
+          if (!["Low", "Medium", "High", "Critical"].includes(a.value))
+            throw new Error("Configure a valid priority.");
+          c.priority = a.value as CaseRecord["priority"];
+          event(
+            s,
+            c,
+            "priority",
+            "Workflow changed priority to " + a.value,
+            at,
+          );
+        }
+        if (a.type === "Update case status") {
+          if (!STATUSES.includes(a.value as Status))
+            throw new Error("Configure a valid status.");
+          transition(s, c, a.value as Status, undefined, at);
+        }
+        if (
+          ["Create action item", "Create follow-up", "Escalate case"].includes(
+            a.type,
+          )
+        ) {
+          s.actions.unshift({
+            id: uid("action"),
+            caseId: c.id,
+            title: a.value || a.type,
+            type:
+              a.type === "Create follow-up"
+                ? "Follow-up"
+                : a.type === "Escalate case"
+                  ? "Escalation"
+                  : "Task",
+            agentId: c.agentId,
+            departmentId: c.departmentId,
+            priority: c.priority,
+            dueAt: addDays(at, 1),
+            status: "Pending",
+            notes: "Created by " + w.name,
+          });
+        }
+        if (a.type.startsWith("Notify") || a.type === "Escalate case") {
+          const recipient =
+            a.type === "Notify assigned employee"
+              ? c.agentId
+              : s.employees.find((u) => u.role === "CCR Supervisor")?.id;
+          notice(s, a.type, a.value || c.subject, at, c.id, recipient);
+        }
+      }
+      details += (details ? " · " : "") + a.type;
+    }
+  } catch (error) {
+    Object.assign(s, backup);
+    result = "Failed";
+    details =
+      error instanceof Error ? error.message : "Workflow execution failed";
+  }
+  s.executions.unshift({
+    id: uid("execution"),
+    workflowId: w.id,
+    caseId: c?.id || "",
+    at,
+    trigger,
+    result,
+    details,
+    key,
+    simulated,
+  });
+  notice(
+    s,
+    "Workflow " + result.toLowerCase(),
+    w.name + ": " + details,
+    at,
+    c?.id,
+  );
+}
+function runEvent(
+  s: AppState,
+  trigger: string,
+  caseId: string,
+  at: string,
+  eventStart = s.events.length,
+) {
+  const triggerFor = (kind: string) =>
+    kind === "assigned"
+      ? "Case assigned"
+      : kind === "priority"
+        ? "Case priority changed"
+        : ["status", "resolved", "closed", "reopened"].includes(kind)
+          ? "Case status changed"
+          : "";
+  const queue = [
+    trigger,
+    ...s.events
+      .slice(eventStart)
+      .filter((e) => e.caseId === caseId)
+      .map((e) => triggerFor(e.kind))
+      .filter(Boolean),
+  ];
+  const visited = new Set<string>();
+  while (queue.length) {
+    const next = queue.shift()!;
+    for (const w of s.workflows.filter((w) => w.active && w.trigger === next)) {
+      const key = w.id + "-" + caseId + "-" + next;
+      if (visited.has(key)) continue;
+      visited.add(key);
+      const before = s.events.length;
+      executeWorkflow(
+        s,
+        w,
+        s.cases.find((c) => c.id === caseId),
+        at,
+        next,
+        uid("event-run"),
+        false,
+      );
+      queue.push(
+        ...s.events
+          .slice(before)
+          .filter((e) => e.caseId === caseId)
+          .map((e) => triggerFor(e.kind))
+          .filter(Boolean),
+      );
+    }
+  }
+}
+export function applyCommand(
+  original: AppState,
+  command: Command,
+  now = Date.now(),
+): { state: AppState; id?: string } {
+  const s = structuredClone(original);
+  const at = iso(now);
+  let id: string | undefined;
+  let trigger = "";
+  let caseId = "";
+  const actor = currentUser(s);
+  switch (command.type) {
+    case "theme":
+      s.theme = command.theme;
+      break;
+    case "user.switch":
+      if (!s.employees.some((u) => u.id === command.id && u.active))
+        throw new Error("Choose an active demo identity.");
+      s.currentUserId = command.id;
+      break;
+    case "notice.read":
+      s.notices
+        .filter(
+          (n) => n.userId === actor.id && (!command.id || n.id === command.id),
+        )
+        .forEach((n) => (n.read = true));
+      break;
+    case "case.create": {
+      requirePermission(s, "cases", "Create");
+      const input = { ...command.input };
+      if (actor.role === "CCR Agent") {
+        input.agentId = actor.id;
+        input.departmentId = actor.departmentId;
+      }
+      validateCase(s, input, at);
+      const year = localDay(at).slice(0, 4);
+      const seq =
+        Math.max(
+          0,
+          ...s.cases
+            .filter((c) => c.id.startsWith("CCR-" + year + "-"))
+            .map((c) => Number(c.id.split("-").at(-1))),
+        ) + 1;
+      id = `CCR-${year}-${String(seq).padStart(4, "0")}`;
+      const sla =
+        s.policies.find(
+          (p) =>
+            p.enabled &&
+            p.category === input.category &&
+            p.priority === input.priority,
+        ) || null;
+      const c: CaseRecord = {
+        ...input,
+        id,
+        status: "New",
+        agentId: "",
+        sla: sla ? { ...sla } : null,
+        dueAt:
+          input.dueAt ||
+          (sla
+            ? slaDeadline(input.receivedAt, sla, s.settings.workingDays)
+            : addDays(input.receivedAt, 7)),
+        createdBy: actor.id,
+      };
+      s.cases.unshift(c);
+      event(s, c, "created", "Case received via " + c.source, at);
+      if (input.agentId) assign(s, c, input.agentId, input.departmentId, at);
+      if (input.notes) event(s, c, "note", input.notes, at);
+      trigger = "New case received";
+      caseId = id;
+      break;
+    }
+    case "case.edit": {
+      requirePermission(s, "cases");
+      const c = accessible(s, command.id);
+      if (actor.role === "Partner Office Staff")
+        throw new Error("Partner staff can update endorsements only.");
+      const patch = { ...command.patch };
+      if (c.agentId && patch.agentId === "")
+        throw new Error(
+          "Reassign an owner instead of clearing an assigned case.",
+        );
+      if (
+        actor.role === "CCR Agent" &&
+        ((patch.agentId && patch.agentId !== actor.id) ||
+          (patch.departmentId && patch.departmentId !== actor.departmentId))
+      )
+        throw new Error("Only supervisors can reassign cases.");
+      validateCase(s, { ...c, ...patch }, at);
+      const priorityChanged = patch.priority && patch.priority !== c.priority;
+      const assignChanged = patch.agentId && patch.agentId !== c.agentId;
+      if (patch.dueAt === "")
+        patch.dueAt = c.sla
+          ? slaDeadline(
+              patch.receivedAt || c.receivedAt,
+              c.sla,
+              s.settings.workingDays,
+            )
+          : addDays(patch.receivedAt || c.receivedAt, 7);
+      Object.assign(c, patch);
+      if (assignChanged) assign(s, c, c.agentId, c.departmentId, at);
+      event(s, c, "edited", "Case information updated", at);
+      if (patch.notes?.trim()) event(s, c, "note", patch.notes.trim(), at);
+      if (priorityChanged) trigger = "Case priority changed";
+      caseId = c.id;
+      break;
+    }
+    case "case.assign": {
+      requirePermission(s, "cases", "Assign");
+      const c = accessible(s, command.id);
+      assign(s, c, command.agentId, command.departmentId, at);
+      trigger = "Case assigned";
+      caseId = c.id;
+      break;
+    }
+    case "case.transition": {
+      requirePermission(s, "cases");
+      if (actor.role === "Partner Office Staff")
+        throw new Error("Partner staff can update endorsements only.");
+      const c = accessible(s, command.id);
+      transition(s, c, command.status, command.resolution, at);
+      trigger = "Case status changed";
+      caseId = c.id;
+      break;
+    }
+    case "case.bulk": {
+      if (!command.ids.length) throw new Error("Select at least one case.");
+      for (const cid of command.ids) {
+        const c = accessible(s, cid);
+        if (command.agentId) {
+          requirePermission(s, "cases", "Assign");
+          assign(
+            s,
+            c,
+            command.agentId,
+            command.departmentId || c.departmentId,
+            at,
+          );
+        }
+        if (command.status) {
+          requirePermission(s, "cases");
+          if (actor.role === "Partner Office Staff")
+            throw new Error("Case updates are unavailable.");
+          transition(s, c, command.status, undefined, at);
+        }
+      }
+      for (const cid of command.ids)
+        runEvent(
+          s,
+          command.agentId ? "Case assigned" : "Case status changed",
+          cid,
+          at,
+          original.events.length,
+        );
+      break;
+    }
+    case "note.add": {
+      requirePermission(s, "cases");
+      if (actor.role === "Partner Office Staff")
+        throw new Error("Use the partner response field.");
+      const c = accessible(s, command.caseId);
+      if (!command.text.trim()) throw new Error("Enter a note.");
+      event(s, c, "note", command.text.trim(), at);
+      break;
+    }
+    case "action.save": {
+      requirePermission(
+        s,
+        "actions",
+        s.actions.some((a) => a.id === command.record.id) ? "Edit" : "Create",
+      );
+      const c = accessible(s, command.record.caseId);
+      if (!command.record.title.trim() || !command.record.dueAt)
+        throw new Error("Enter an action and due date.");
+      if (actor.role === "CCR Agent" && command.record.agentId !== actor.id)
+        throw new Error("Agents can create their own actions only.");
+      save(s.actions, command.record);
+      event(
+        s,
+        c,
+        "action",
+        command.record.type + ": " + command.record.title,
+        at,
+      );
+      if (command.record.type === "Follow-up") {
+        const e = s.endorsements.find(
+          (e) => e.caseId === c.id && e.status !== "Completed",
+        );
+        if (e) e.lastFollowUp = at;
+      }
+      notice(
+        s,
+        "Action scheduled",
+        command.record.title,
+        at,
+        c.id,
+        command.record.agentId,
+        "Deadlines",
+      );
+      break;
+    }
+    case "action.complete": {
+      requirePermission(s, "actions");
+      const a = s.actions.find((a) => a.id === command.id);
+      if (!a) throw new Error("Action not found.");
+      const c = accessible(s, a.caseId);
+      a.status = "Completed";
+      a.completedAt = at;
+      event(s, c, "action", "Completed: " + a.title, at);
+      break;
+    }
+    case "endorsement.save": {
+      const exists = s.endorsements.find((e) => e.id === command.record.id);
+      requirePermission(s, "endorsements", exists ? "Edit" : "Create");
+      const c = accessible(s, command.record.caseId);
+      if (!command.record.reason.trim() || !command.record.dueAt)
+        throw new Error("Enter a reason and expected response date.");
+      if (
+        actor.role === "Partner Office Staff" &&
+        command.record.officeId !== actor.officeId
+      )
+        throw new Error("This endorsement belongs to another office.");
+      if (
+        ["Responded", "Completed"].includes(command.record.status) &&
+        !command.record.response.trim()
+      )
+        throw new Error("Record the office response first.");
+      if (!exists && !isActive(c.status))
+        throw new Error("Reopen this case before creating an endorsement.");
+      const record = { ...command.record };
+      if (
+        ["Responded", "Completed"].includes(record.status) &&
+        !record.respondedAt
+      )
+        record.respondedAt = at;
+      save(s.endorsements, record);
+      if (!exists) {
+        if (c.status === "New")
+          throw new Error("Assign and investigate the case first.");
+        c.status = "Endorsed";
+        event(
+          s,
+          c,
+          "status",
+          "Case endorsed to " +
+            s.offices.find((o) => o.id === record.officeId)?.name,
+          at,
+        );
+      } else
+        event(
+          s,
+          c,
+          "endorsement",
+          "Endorsement " + record.status.toLowerCase() + ": " + record.response,
+          at,
+        );
+      if (record.response && record.response !== exists?.response) {
+        trigger = "Endorsement response received";
+        caseId = c.id;
+        notice(
+          s,
+          "Partner response received",
+          c.subject,
+          at,
+          c.id,
+          c.agentId,
+          "Endorsements",
+        );
+      }
+      break;
+    }
+    case "file.add": {
+      requirePermission(s, "cases");
+      accessible(s, command.record.caseId);
+      if (actor.role === "Partner Office Staff")
+        throw new Error("Partner uploads are not available.");
+      if (
+        command.record.size > 512 * 1024 ||
+        s.files.reduce((a, f) => a + f.size, 0) + command.record.size >
+          2 * 1024 * 1024
+      )
+        throw new Error(
+          "Files must be at most 512 KiB each and 2 MiB in total.",
+        );
+      if (
+        !/^(data:(image\/(png|jpeg|gif|webp)|application\/pdf|text\/plain);base64,)/.test(
+          command.record.dataUrl,
+        )
+      )
+        throw new Error("Upload PNG, JPEG, GIF, WebP, PDF, or plain text.");
+      s.files.push(command.record);
+      break;
+    }
+    case "workflow.save":
+      requirePermission(s, "workflows");
+      if (!command.record.name.trim()) throw new Error("Name the workflow.");
+      save(s.workflows, command.record);
+      break;
+    case "workflow.delete":
+      requirePermission(s, "workflows", "Delete");
+      s.workflows = s.workflows.filter((w) => w.id !== command.id);
+      break;
+    case "workflow.run": {
+      requirePermission(s, "workflows");
+      const w = s.workflows.find((w) => w.id === command.id);
+      if (!w) throw new Error("Workflow not found.");
+      executeWorkflow(
+        s,
+        w,
+        s.cases.find((c) => c.id === command.caseId),
+        command.at || at,
+        "Manual test",
+        uid("manual"),
+        true,
+      );
+      break;
+    }
+    case "workflow.due": {
+      requirePermission(s, "workflows");
+      const time = command.at;
+      if (!time) throw new Error("Choose a simulation time.");
+      for (const w of s.workflows.filter((w) => w.active)) {
+        if (w.trigger === "Scheduled time reached") {
+          const day = localDay(time);
+          const weekday = new Date(day + "T12:00:00+08:00").getUTCDay();
+          const weekdays = [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday",
+          ];
+          const [scheduleDay, scheduleTime] = w.schedule.split(" ");
+          const targetDay = Math.max(0, weekdays.indexOf(scheduleDay));
+          let occurrenceDay = localDay(
+            new Date(day + "T12:00:00+08:00").getTime() -
+              ((weekday - targetDay + 7) % 7) * DAY,
+          );
+          let occurrence = iso(
+            occurrenceDay + "T" + (scheduleTime || "08:00") + ":00+08:00",
+          );
+          if (occurrence > time) {
+            occurrenceDay = localDay(new Date(occurrence).getTime() - 7 * DAY);
+            occurrence = iso(
+              occurrenceDay + "T" + (scheduleTime || "08:00") + ":00+08:00",
+            );
+          }
+          if (occurrence <= time)
+            executeWorkflow(
+              s,
+              w,
+              undefined,
+              time,
+              w.trigger,
+              w.id + "-" + occurrenceDay,
+              true,
+            );
+        }
+        for (const c of visibleCases(s).filter((c) => isActive(c.status))) {
+          let due = false;
+          let occurrence = c.dueAt;
+          if (w.trigger === "Case becomes overdue") due = c.dueAt < time;
+          if (w.trigger === "Resolution deadline approaching")
+            due =
+              c.dueAt >= time &&
+              new Date(c.dueAt).getTime() - new Date(time).getTime() <=
+                s.settings.approachingHours * 3600000;
+          if (w.trigger === "Follow-up date reached") {
+            const a = s.actions.find(
+              (a) =>
+                a.caseId === c.id &&
+                a.type === "Follow-up" &&
+                a.status === "Pending" &&
+                a.dueAt <= time,
+            );
+            due = !!a;
+            occurrence = a?.id || c.dueAt;
+          }
+          if (due)
+            executeWorkflow(
+              s,
+              w,
+              s.cases.find((record) => record.id === c.id),
+              time,
+              w.trigger,
+              w.id + "-" + c.id + "-" + occurrence,
+              true,
+            );
+        }
+      }
+      for (const sch of s.schedules.filter((x) => x.active)) {
+        const day = localDay(time);
+        const weekday = new Date(day + "T12:00:00+08:00").getUTCDay();
+        const weekdays = [
+          "Sunday",
+          "Monday",
+          "Tuesday",
+          "Wednesday",
+          "Thursday",
+          "Friday",
+          "Saturday",
+        ];
+        const eligible =
+          sch.frequency === "Daily" ||
+          (sch.frequency === "Weekly" && weekdays[weekday] === sch.day) ||
+          (sch.frequency === "Monthly" &&
+            Number(day.slice(-2)) === Number(sch.day));
+        const occurrence = day + "T" + sch.time + ":00+08:00";
+        const key = sch.id + "-" + day;
+        if (
+          eligible &&
+          iso(occurrence) <= time &&
+          !s.executions.some((e) => e.key === key)
+        ) {
+          const range = periodRange(
+            sch.frequency === "Daily"
+              ? "Today"
+              : sch.frequency === "Weekly"
+                ? "Weekly"
+                : "Monthly",
+            new Date(time).getTime() - DAY,
+          );
+          generateReport(
+            s,
+            {
+              name: sch.name,
+              type: sch.type,
+              ...range,
+              departmentId: "",
+              agentId: "",
+              category: "",
+              status: "",
+              priority: "",
+              columns: [],
+              charts: true,
+            },
+            sch.format,
+            time,
+          );
+          s.executions.unshift({
+            id: uid("execution"),
+            workflowId: sch.id,
+            caseId: "",
+            at: time,
+            trigger: "Report schedule",
+            result: "Success",
+            details: "Report generated locally; no email was sent.",
+            key,
+            simulated: true,
+          });
+        }
+      }
+      break;
+    }
+    case "employee.update": {
+      requirePermission(s, "team");
+      const u = s.employees.find((u) => u.id === command.id);
+      if (!u || command.patch.capacity <= 0)
+        throw new Error("Select an employee and positive daily capacity.");
+      Object.assign(u, command.patch);
+      break;
+    }
+    case "user.save":
+      requirePermission(s, "users");
+      if (
+        s.employees.some(
+          (u) =>
+            u.id !== command.record.id &&
+            u.email.toLowerCase() === command.record.email.toLowerCase(),
+        )
+      )
+        throw new Error("This demo email is already in use.");
+      if (
+        !command.record.name.trim() ||
+        !command.record.email.includes("@") ||
+        command.record.capacity <= 0
+      )
+        throw new Error("Enter a name, email, and positive capacity.");
+      if (
+        command.record.id === actor.id &&
+        actor.role === "Administrator" &&
+        command.record.role !== "Administrator"
+      )
+        throw new Error(
+          "Keep the current administrator role to preserve demo access.",
+        );
+      if (command.record.id === actor.id && !command.record.active)
+        throw new Error(
+          "Switch identities before disabling your current account.",
+        );
+      save(s.employees, command.record);
+      break;
+    case "process.save":
+      requirePermission(s, "processes");
+      if (!command.record.name.trim()) throw new Error("Name the process.");
+      save(s.processes, command.record);
+      break;
+    case "schedule.save":
+      requirePermission(s, "reports", "Manage");
+      if (
+        !command.record.name.trim() ||
+        !command.record.recipients
+          .split(",")
+          .every((x) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x.trim()))
+      )
+        throw new Error(
+          "Enter a schedule name and valid comma-separated recipient emails.",
+        );
+      save(s.schedules, command.record);
+      break;
+    case "scenario.save":
+      requirePermission(s, "forecasting", "Manage");
+      save(s.scenarios, command.record);
+      break;
+    case "settings.save":
+      requirePermission(s, "settings", "Manage");
+      if (
+        !command.record.workingDays.length ||
+        command.record.hours <= 0 ||
+        command.record.productive <= 0 ||
+        command.record.productive > 100
+      )
+        throw new Error("Choose working days and valid working-time settings.");
+      if (
+        command.record.thresholds.some(
+          (n, i, a) => n <= 0 || (i > 0 && n <= a[i - 1]),
+        ) ||
+        command.record.approachingHours <= 0
+      )
+        throw new Error("Workload thresholds must be positive and increasing.");
+      s.settings = command.record;
+      break;
+    case "policy.save":
+      requirePermission(s, "settings", "Manage");
+      if (
+        s.policies.some(
+          (p) =>
+            p.id !== command.record.id &&
+            p.category === command.record.category &&
+            p.priority === command.record.priority,
+        )
+      )
+        throw new Error(
+          "Edit the existing policy for this category and priority.",
+        );
+      if (command.record.days < 1 || !Number.isInteger(command.record.days))
+        throw new Error(
+          "SLA duration must be a positive whole number of days.",
+        );
+      save(s.policies, command.record);
+      break;
+    case "department.save":
+      requirePermission(s, "settings", "Manage");
+      if (!command.record.name.trim()) throw new Error("Name the department.");
+      save(s.departments, command.record);
+      break;
+    case "office.save":
+      requirePermission(s, "settings", "Manage");
+      save(s.offices, command.record);
+      break;
+    case "catalog.save":
+      requirePermission(s, "settings", "Manage");
+      s[command.key] = Array.from(
+        new Set(command.values.map((x) => x.trim()).filter(Boolean)),
+      );
+      break;
+    case "permissions.save":
+      requirePermission(s, "users", "Manage");
+      s.permissions = command.permissions;
+      break;
+    case "report.generate":
+      requirePermission(s, "reports", "Create");
+      id = generateReport(s, command.config, command.format, at);
+      break;
+  }
+  if (trigger) runEvent(s, trigger, caseId, at, original.events.length);
+  if (!["theme", "notice.read", "user.switch"].includes(command.type))
+    s.audit.unshift({
+      id: uid("audit"),
+      at,
+      by: actor.id,
+      text:
+        command.type.replaceAll(".", " · ") + (caseId ? " · " + caseId : ""),
+    });
+  return { state: s, id };
+}

@@ -1,0 +1,765 @@
+"use client";
+import {
+  useMemo,
+  useState,
+  type ReactNode,
+  type ButtonHTMLAttributes,
+} from "react";
+import {
+  ArrowDown,
+  ArrowUpDown,
+  ArrowUpRight,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Columns3,
+  FileSearch,
+  HelpCircle,
+  Search,
+  X,
+  type LucideIcon,
+} from "lucide-react";
+import {
+  useReactTable,
+  getCoreRowModel,
+  getFilteredRowModel,
+  getSortedRowModel,
+  getPaginationRowModel,
+  flexRender,
+  type ColumnDef,
+  type SortingState,
+  type VisibilityState,
+  type RowSelectionState,
+} from "@tanstack/react-table";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+} from "./ui/dialog";
+import { Button } from "./ui/button";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  TooltipProvider,
+} from "./ui/tooltip";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+  DropdownMenuCheckboxItem,
+} from "./ui/dropdown-menu";
+import { cn } from "@/lib/utils";
+export function Btn({
+  children,
+  variant = "secondary",
+  className,
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: "primary" | "secondary" | "ghost" | "danger";
+}) {
+  return (
+    <Button
+      type="button"
+      variant={
+        variant === "primary"
+          ? "default"
+          : variant === "danger"
+            ? "destructive"
+            : variant === "ghost"
+              ? "ghost"
+              : "outline"
+      }
+      className={cn("ct-btn", className)}
+      {...props}
+    >
+      {children}
+    </Button>
+  );
+}
+export function IconBtn({
+  label,
+  children,
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+  return (
+    <Btn
+      variant="ghost"
+      className="icon-btn"
+      aria-label={label}
+      title={label}
+      {...props}
+    >
+      {children}
+    </Btn>
+  );
+}
+export function Hint({ text }: { text: string }) {
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button className="hint" type="button" aria-label={text}>
+            <HelpCircle size={13} />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent className="hint-content">{text}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
+}
+export function Badge({
+  children,
+  tone,
+  className,
+}: {
+  children: ReactNode;
+  tone?: string;
+  className?: string;
+}) {
+  const text = String(children);
+  const color =
+    tone ||
+    ([
+      "Resolved",
+      "Closed",
+      "Completed",
+      "Success",
+      "Available",
+      "Improved",
+      "Ready",
+      "Within SLA",
+    ].includes(text)
+      ? "green"
+      : ["Critical", "Overdue", "Failed", "Overloaded", "Escalation"].includes(
+            text,
+          )
+        ? "red"
+        : [
+              "High",
+              "Pending",
+              "Awaiting Response",
+              "Busy",
+              "Under Review",
+              "Acknowledged",
+            ].includes(text)
+          ? "amber"
+          : ["Endorsed", "Reopened", "Management"].includes(text)
+            ? "purple"
+            : [
+                  "In Progress",
+                  "Assigned",
+                  "New",
+                  "Responded",
+                  "Administrator",
+                  "CCR Supervisor",
+                ].includes(text)
+              ? "blue"
+              : "gray");
+  return (
+    <span className={cn("badge", color, className)}>
+      <span className="status-dot" />
+      {children}
+    </span>
+  );
+}
+export function Avatar({
+  name,
+  size = "sm",
+}: {
+  name: string;
+  size?: "sm" | "md" | "lg";
+}) {
+  return (
+    <span className={"avatar " + size}>
+      {name
+        .split(" ")
+        .map((n) => n[0])
+        .slice(0, 2)
+        .join("")}
+    </span>
+  );
+}
+export function Header({
+  eyebrow,
+  title,
+  description,
+  actions,
+}: {
+  eyebrow?: string;
+  title: string;
+  description: string;
+  actions?: ReactNode;
+}) {
+  return (
+    <div className="page-header">
+      <div>
+        {eyebrow && <div className="eyebrow">{eyebrow}</div>}
+        <h1>{title}</h1>
+        <p>{description}</p>
+      </div>
+      {actions && <div className="header-actions">{actions}</div>}
+    </div>
+  );
+}
+export function Panel({
+  title,
+  subtitle,
+  actions,
+  children,
+  className,
+}: {
+  title?: string;
+  subtitle?: string;
+  actions?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <section className={cn("panel", className)}>
+      {(title || actions) && (
+        <div className="panel-head">
+          <div>
+            <h2>{title}</h2>
+            {subtitle && <p>{subtitle}</p>}
+          </div>
+          {actions}
+        </div>
+      )}
+      {children}
+    </section>
+  );
+}
+export function Metric({
+  label,
+  value,
+  icon: Icon,
+  tone = "blue",
+  help,
+  detail,
+  delta,
+  inverseTrend = false,
+  onClick,
+}: {
+  label: string;
+  value: ReactNode;
+  icon?: LucideIcon;
+  tone?: string;
+  help?: string;
+  detail?: ReactNode;
+  delta?: number | null;
+  inverseTrend?: boolean;
+  onClick?: () => void;
+}) {
+  return (
+    <div className={cn("metric", onClick && "clickable")}>
+      <div className="metric-top">
+        <span>{label}</span>
+        {help && <Hint text={help} />}{" "}
+        {Icon && (
+          <span className={"metric-icon " + tone}>
+            <Icon size={17} />
+          </span>
+        )}
+      </div>
+      <div className="metric-value">{value}</div>
+      <div className="metric-foot">
+        {delta !== undefined && delta !== null && (
+          <span
+            className={
+              "delta " + (delta >= 0 !== inverseTrend ? "positive" : "negative")
+            }
+          >
+            {delta >= 0 ? <ArrowUpRight size={12} /> : <ArrowDown size={12} />}{" "}
+            {Math.abs(delta).toFixed(0)}%
+          </span>
+        )}
+        <span>{detail || "Shared operational data"}</span>
+      </div>
+      {onClick && (
+        <button
+          className="metric-link"
+          onClick={onClick}
+          aria-label={"View " + label}
+        />
+      )}
+    </div>
+  );
+}
+export function Empty({
+  title = "No matching records",
+  text = "Try adjusting your search or filters.",
+  action,
+}: {
+  title?: string;
+  text?: string;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="empty">
+      <FileSearch size={30} />
+      <h3>{title}</h3>
+      <p>{text}</p>
+      {action}
+    </div>
+  );
+}
+export function Tabs({
+  items,
+  value,
+  onChange,
+}: {
+  items: string[];
+  value: string;
+  onChange: (s: string) => void;
+}) {
+  return (
+    <div className="tabs" role="tablist">
+      {items.map((item) => (
+        <button
+          role="tab"
+          aria-selected={item === value}
+          key={item}
+          className={cn(item === value && "active")}
+          onClick={() => onChange(item)}
+        >
+          {item}
+        </button>
+      ))}
+    </div>
+  );
+}
+export function Field({
+  label,
+  children,
+  error,
+  required,
+  help,
+  className,
+}: {
+  label: string;
+  children: ReactNode;
+  error?: string;
+  required?: boolean;
+  help?: string;
+  className?: string;
+}) {
+  return (
+    <label className={cn("field", className)}>
+      <span className="field-label">
+        {label}
+        {required && <span className="required">*</span>}
+        {help && <Hint text={help} />}
+      </span>
+      {children}
+      {error && (
+        <span className="field-error" role="alert">
+          {error}
+        </span>
+      )}
+    </label>
+  );
+}
+export function Select({
+  value,
+  onChange,
+  options,
+  placeholder = "All",
+  disabled,
+  label,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  options: (string | { value: string; label: string })[];
+  placeholder?: string;
+  disabled?: boolean;
+  label?: string;
+}) {
+  return (
+    <select
+      className="input"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      disabled={disabled}
+      aria-label={label}
+    >
+      {placeholder && <option value="">{placeholder}</option>}
+      {options.map((o) => {
+        const v = typeof o === "string" ? o : o.value;
+        return (
+          <option key={v} value={v}>
+            {typeof o === "string" ? o : o.label}
+          </option>
+        );
+      })}
+    </select>
+  );
+}
+export function Modal({
+  open,
+  onClose,
+  title,
+  description,
+  children,
+  wide = false,
+  side = false,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  description?: string;
+  children: ReactNode;
+  wide?: boolean;
+  side?: boolean;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent
+        className={cn("ct-modal", wide && "wide", side && "side-panel")}
+      >
+        <div className="modal-heading">
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>
+            {description || "Fictional demonstration workspace"}
+          </DialogDescription>
+        </div>
+        {children}
+      </DialogContent>
+    </Dialog>
+  );
+}
+export function Confirm({
+  open,
+  onClose,
+  onConfirm,
+  title,
+  text,
+  danger = false,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+  title: string;
+  text: string;
+  danger?: boolean;
+}) {
+  return (
+    <Modal open={open} onClose={onClose} title={title} description={text}>
+      <div className="modal-actions">
+        <Btn onClick={onClose}>Cancel</Btn>
+        <Btn
+          variant={danger ? "danger" : "primary"}
+          onClick={() => {
+            onConfirm();
+            onClose();
+          }}
+        >
+          Confirm
+        </Btn>
+      </div>
+    </Modal>
+  );
+}
+export interface Col<T> {
+  key: string;
+  label: string;
+  value?: (row: T) => string | number;
+  render?: (row: T) => ReactNode;
+  hidden?: boolean;
+}
+export function DataTable<T extends { id: string }>({
+  data,
+  columns,
+  onRow,
+  selectable = false,
+  onSelection,
+  searchPlaceholder = "Search records…",
+  pageSize = 10,
+  toolbar,
+}: {
+  data: T[];
+  columns: Col<T>[];
+  onRow?: (row: T) => void;
+  selectable?: boolean;
+  onSelection?: (ids: string[]) => void;
+  searchPlaceholder?: string;
+  pageSize?: number;
+  toolbar?: ReactNode;
+}) {
+  const [search, setSearch] = useState("");
+  const [sorting, setSorting] = useState<SortingState>([]);
+  const [visibility, setVisibility] = useState<VisibilityState>(() =>
+    Object.fromEntries(
+      columns.filter((c) => c.hidden).map((c) => [c.key, false]),
+    ),
+  );
+  const [selection, setSelection] = useState<RowSelectionState>({});
+  const defs = useMemo<ColumnDef<T>[]>(
+    () => [
+      ...(selectable
+        ? [
+            {
+              id: "select",
+              header: ({
+                table,
+              }: {
+                table: ReturnType<typeof useReactTable<T>>;
+              }) => (
+                <input
+                  type="checkbox"
+                  aria-label="Select all visible rows"
+                  checked={table.getIsAllPageRowsSelected()}
+                  onChange={table.getToggleAllPageRowsSelectedHandler()}
+                />
+              ),
+              cell: ({
+                row,
+              }: {
+                row: {
+                  id: string;
+                  getIsSelected: () => boolean;
+                  getToggleSelectedHandler: () => (e: unknown) => void;
+                };
+              }) => (
+                <input
+                  type="checkbox"
+                  aria-label={"Select " + row.id}
+                  checked={row.getIsSelected()}
+                  onChange={row.getToggleSelectedHandler()}
+                />
+              ),
+              enableSorting: false,
+              enableHiding: false,
+            } as ColumnDef<T>,
+          ]
+        : []),
+      ...columns.map((c) => ({
+        id: c.key,
+        accessorFn: (row: T) =>
+          c.value
+            ? c.value(row)
+            : String((row as Record<string, unknown>)[c.key] ?? ""),
+        header: c.label,
+        cell: ({ row }: { row: { original: T } }) =>
+          c.render
+            ? c.render(row.original)
+            : String(
+                c.value
+                  ? c.value(row.original)
+                  : ((row.original as Record<string, unknown>)[c.key] ?? ""),
+              ),
+      })),
+    ],
+    [columns, selectable],
+  );
+  // TanStack manages its own row model; this component intentionally stays outside React Compiler memoization.
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const table = useReactTable({
+    data,
+    columns: defs,
+    state: {
+      globalFilter: search,
+      sorting,
+      columnVisibility: visibility,
+      rowSelection: selection,
+    },
+    onGlobalFilterChange: setSearch,
+    onSortingChange: setSorting,
+    onColumnVisibilityChange: setVisibility,
+    onRowSelectionChange: (updater) => {
+      const next = typeof updater === "function" ? updater(selection) : updater;
+      setSelection(next);
+      onSelection?.(Object.keys(next).filter((k) => next[k]));
+    },
+    getRowId: (row) => row.id,
+    getCoreRowModel: getCoreRowModel(),
+    getFilteredRowModel: getFilteredRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+    getPaginationRowModel: getPaginationRowModel(),
+    initialState: { pagination: { pageSize } },
+    autoResetPageIndex: true,
+  });
+  return (
+    <div className="data-table">
+      <div className="table-toolbar">
+        <label className="search-field">
+          <Search size={15} />
+          <input
+            aria-label={searchPlaceholder}
+            placeholder={searchPlaceholder}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          {search && (
+            <button aria-label="Clear search" onClick={() => setSearch("")}>
+              <X size={13} />
+            </button>
+          )}
+        </label>
+        <div className="toolbar-right">
+          {toolbar}
+          <span className="record-count">
+            {table.getFilteredRowModel().rows.length} records
+          </span>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Btn>
+                <Columns3 size={14} />
+                <span className="hide-mobile">Columns</span>
+              </Btn>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {table
+                .getAllLeafColumns()
+                .filter((c) => c.getCanHide())
+                .map((c) => (
+                  <DropdownMenuCheckboxItem
+                    key={c.id}
+                    checked={c.getIsVisible()}
+                    onCheckedChange={(v) => c.toggleVisibility(v)}
+                  >
+                    {columns.find((x) => x.key === c.id)?.label || c.id}
+                  </DropdownMenuCheckboxItem>
+                ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </div>
+      <div className="table-scroll">
+        <table>
+          <thead>
+            {table.getHeaderGroups().map((g) => (
+              <tr key={g.id}>
+                {g.headers.map((h) => (
+                  <th key={h.id}>
+                    {h.isPlaceholder ? null : h.column.getCanSort() ? (
+                      <button onClick={h.column.getToggleSortingHandler()}>
+                        {flexRender(h.column.columnDef.header, h.getContext())}
+                        <ArrowUpDown size={11} />
+                        {h.column.getIsSorted() === "asc"
+                          ? " ↑"
+                          : h.column.getIsSorted() === "desc"
+                            ? " ↓"
+                            : ""}
+                      </button>
+                    ) : (
+                      flexRender(h.column.columnDef.header, h.getContext())
+                    )}
+                  </th>
+                ))}
+              </tr>
+            ))}
+          </thead>
+          <tbody>
+            {table.getRowModel().rows.map((row) => (
+              <tr
+                key={row.id}
+                className={cn(
+                  onRow && "interactive-row",
+                  row.getIsSelected() && "selected",
+                )}
+                tabIndex={onRow ? 0 : undefined}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && e.target === e.currentTarget)
+                    onRow?.(row.original);
+                }}
+                onClick={(e) => {
+                  if (
+                    !(e.target as HTMLElement).closest("button,input,a,select")
+                  )
+                    onRow?.(row.original);
+                }}
+              >
+                {row.getVisibleCells().map((cell) => (
+                  <td key={cell.id}>
+                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {!table.getRowModel().rows.length && <Empty />}
+      </div>
+      <div className="table-footer">
+        <span>
+          {Object.values(selection).filter(Boolean).length > 0
+            ? Object.values(selection).filter(Boolean).length + " selected"
+            : "Showing " +
+              Math.min(
+                table.getState().pagination.pageSize,
+                table.getFilteredRowModel().rows.length,
+              ) +
+              " of " +
+              table.getFilteredRowModel().rows.length}
+        </span>
+        <div className="row">
+          <label className="page-size">
+            Rows{" "}
+            <select
+              value={table.getState().pagination.pageSize}
+              onChange={(e) => table.setPageSize(Number(e.target.value))}
+            >
+              {[10, 20, 50].map((n) => (
+                <option key={n}>{n}</option>
+              ))}
+            </select>
+          </label>
+          {table.getFilteredRowModel().rows.length >
+            table.getState().pagination.pageSize && (
+            <>
+              <IconBtn
+                label="Previous page"
+                disabled={!table.getCanPreviousPage()}
+                onClick={() => table.previousPage()}
+              >
+                <ChevronLeft size={15} />
+              </IconBtn>
+              <span>
+                {table.getState().pagination.pageIndex + 1} /{" "}
+                {table.getPageCount()}
+              </span>
+              <IconBtn
+                label="Next page"
+                disabled={!table.getCanNextPage()}
+                onClick={() => table.nextPage()}
+              >
+                <ChevronRight size={15} />
+              </IconBtn>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+export function Progress({
+  value,
+  tone = "blue",
+}: {
+  value: number;
+  tone?: string;
+}) {
+  return (
+    <div
+      className="progress"
+      role="meter"
+      aria-valuenow={Math.round(value)}
+      aria-valuemin={0}
+      aria-valuemax={Math.max(100, Math.round(value))}
+    >
+      <span
+        className={tone}
+        style={{ width: Math.max(0, Math.min(100, value)) + "%" }}
+      />
+    </div>
+  );
+}
+export function SavedMark() {
+  return (
+    <span className="saved-mark">
+      <Check size={12} /> Local demo saved
+    </span>
+  );
+}
