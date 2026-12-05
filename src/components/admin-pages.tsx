@@ -113,6 +113,7 @@ export function UsersPage() {
         <Panel className="table-panel">
           <DataTable
             data={s.employees}
+            searchPlaceholder="Search users…"
             columns={[
               {
                 key: "name",
@@ -265,6 +266,7 @@ function UserForm({
           <input
             className="input"
             value={v.name}
+            placeholder="Enter full name"
             onChange={(e) => patch({ name: e.target.value })}
             required
           />
@@ -274,6 +276,7 @@ function UserForm({
             className="input"
             type="email"
             value={v.email}
+            placeholder="name@example.com"
             onChange={(e) => patch({ email: e.target.value })}
             required
           />
@@ -401,6 +404,7 @@ export function SettingsPage() {
                   <input
                     className="input"
                     value={draft.organization}
+                    placeholder="Enter organization or department name"
                     onChange={(e) => patch({ organization: e.target.value })}
                   />
                 </Field>
@@ -469,7 +473,7 @@ export function SettingsPage() {
                     aria-label="New department"
                     value={deptName}
                     onChange={(e) => setDeptName(e.target.value)}
-                    placeholder="New department name"
+                    placeholder="Enter department name"
                   />
                   <Btn
                     disabled={!deptName.trim()}
@@ -541,7 +545,11 @@ export function SettingsPage() {
                     aria-label="New catalog value"
                     value={newValue}
                     onChange={(e) => setNewValue(e.target.value)}
-                    placeholder="Add a new option"
+                    placeholder={
+                      section === "Case Categories"
+                        ? "Enter category name"
+                        : "Enter source name"
+                    }
                   />
                   <Btn
                     disabled={!newValue.trim()}
@@ -641,6 +649,7 @@ export function SettingsPage() {
                   data={s.policies.filter(
                     (p) => !policyCategory || p.category === policyCategory,
                   )}
+                  searchPlaceholder="Search SLA policies…"
                   columns={[
                     { key: "category", label: "Category" },
                     {
@@ -813,6 +822,7 @@ export function SettingsPage() {
                   <textarea
                     className="input"
                     value={draft.reportFooter}
+                    placeholder="Enter report footer text"
                     onChange={(e) => patch({ reportFooter: e.target.value })}
                   />
                 </Field>
@@ -980,16 +990,17 @@ function OfficeForm({
       >
         {(
           [
-            ["name", "Office name"],
-            ["contact", "Contact person"],
-            ["email", "Contact email"],
-            ["phone", "Contact phone"],
+            ["name", "Office name", "Enter office name"],
+            ["contact", "Contact person", "Enter contact person's full name"],
+            ["email", "Contact email", "name@example.com"],
+            ["phone", "Contact phone", "09171234567"],
           ] as const
-        ).map(([key, label]) => (
+        ).map(([key, label, placeholder]) => (
           <Field key={key} label={label} required>
             <input
               className="input"
               value={v[key]}
+              placeholder={placeholder}
               type={key === "email" ? "email" : "text"}
               onChange={(e) => setV({ ...v, [key]: e.target.value })}
               required

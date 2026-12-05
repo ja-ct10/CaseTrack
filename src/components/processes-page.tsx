@@ -100,6 +100,7 @@ export function ProcessesPage() {
       >
         <DataTable
           data={s.processes}
+          searchPlaceholder="Search processes…"
           columns={[
             {
               key: "name",
@@ -157,6 +158,7 @@ export function ProcessesPage() {
       >
         <DataTable
           data={improvements}
+          searchPlaceholder="Search process improvements…"
           columns={[
             { key: "gap", label: "Identified gap" },
             { key: "solution", label: "Proposed solution" },
@@ -265,6 +267,7 @@ function ProcessEditor({
               <input
                 className="input"
                 value={v.name}
+                placeholder="Enter process name"
                 disabled={!editable}
                 onChange={(e) => patch({ name: e.target.value })}
               />
@@ -309,6 +312,7 @@ function ProcessEditor({
                 <input
                   className="input"
                   value={v.documents}
+                  placeholder="e.g. Request form, account statement"
                   disabled={!editable}
                   onChange={(e) => patch({ documents: e.target.value })}
                 />
@@ -316,17 +320,34 @@ function ProcessEditor({
             </div>
             {(
               [
-                ["description", "Process description"],
-                ["manual", "Existing manual activities"],
-                ["problems", "Identified problems"],
-                ["redundant", "Redundant activities"],
+                [
+                  "description",
+                  "Process description",
+                  "Describe the process and its purpose",
+                ],
+                [
+                  "manual",
+                  "Existing manual activities",
+                  "Describe activities currently performed manually",
+                ],
+                [
+                  "problems",
+                  "Identified problems",
+                  "Describe the problems in the current process",
+                ],
+                [
+                  "redundant",
+                  "Redundant activities",
+                  "Describe duplicated or unnecessary activities",
+                ],
               ] as const
-            ).map(([key, label]) => (
+            ).map(([key, label, placeholder]) => (
               <Field key={key} label={label}>
                 <textarea
                   className="input"
                   rows={2}
                   value={v[key]}
+                  placeholder={placeholder}
                   disabled={!editable}
                   onChange={(e) => patch({ [key]: e.target.value })}
                 />
@@ -355,6 +376,7 @@ function ProcessEditor({
                     className="input"
                     rows={7}
                     value={v.asIs.join("\n")}
+                    placeholder="List current steps, one per line"
                     onChange={(e) =>
                       patch({ asIs: e.target.value.split("\n") })
                     }
@@ -365,6 +387,7 @@ function ProcessEditor({
                     className="input"
                     rows={7}
                     value={v.toBe.join("\n")}
+                    placeholder="List proposed steps, one per line"
                     onChange={(e) =>
                       patch({ toBe: e.target.value.split("\n") })
                     }
@@ -382,6 +405,7 @@ function ProcessEditor({
                   <input
                     className="input"
                     value={i.gap}
+                    placeholder="Describe the process gap"
                     disabled={!editable}
                     onChange={(e) =>
                       patchImprovement(i.id, { gap: e.target.value })
@@ -392,6 +416,7 @@ function ProcessEditor({
                   <textarea
                     className="input"
                     value={i.solution}
+                    placeholder="Describe the proposed solution or automation"
                     disabled={!editable}
                     onChange={(e) =>
                       patchImprovement(i.id, { solution: e.target.value })

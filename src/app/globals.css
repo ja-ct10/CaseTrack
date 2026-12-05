@@ -35,6 +35,7 @@
   --primary: #2858db;
   --muted: #f1f4f9;
   --muted-foreground: #728096;
+  --placeholder: #627087;
   --accent: #edf2ff;
   --border: #e7ecf3;
   --sidebar: #fafbfe;
@@ -53,6 +54,7 @@
   --primary: #86a8ff;
   --muted: #202d40;
   --muted-foreground: #9aaac0;
+  --placeholder: #9aaac0;
   --accent: #243653;
   --border: #2a374b;
   --sidebar: #141d2b;
@@ -608,8 +610,10 @@ input[type="checkbox"] {
   border-color: var(--primary);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 10%, transparent);
 }
-.input::placeholder {
-  color: #9aa7b9;
+.input::placeholder,
+.search-field input::placeholder {
+  color: var(--placeholder);
+  opacity: 1;
 }
 .input:disabled {
   opacity: 0.65;
@@ -1156,9 +1160,6 @@ textarea.input {
   flex: 1;
   min-width: 0;
   padding: 5px 0;
-}
-.search-field input::placeholder {
-  color: #9ba7b9;
 }
 .search-field button {
   display: flex;

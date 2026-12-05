@@ -182,6 +182,7 @@ export function CaseForm({
             <textarea
               className="input"
               rows={3}
+              placeholder="Describe the customer concern in detail"
               {...form.register("description")}
             />
           </Field>
@@ -190,28 +191,28 @@ export function CaseForm({
             required
             error={form.formState.errors.firstName?.message}
           >
-            {input("firstName")}
+            {input("firstName", { placeholder: "Enter first name" })}
           </Field>
           <Field
             label="Customer last name"
             required
             error={form.formState.errors.lastName?.message}
           >
-            {input("lastName")}
+            {input("lastName", { placeholder: "Enter last name" })}
           </Field>
           <Field
             label="Customer email"
             required
             error={form.formState.errors.email?.message}
           >
-            {input("email", { type: "email" })}
+            {input("email", { type: "email", placeholder: "name@example.com" })}
           </Field>
           <Field
             label="Customer phone"
             required
             error={form.formState.errors.phone?.message}
           >
-            {input("phone")}
+            {input("phone", { placeholder: "09171234567" })}
           </Field>
           <Field label="Category" required>
             <Select
@@ -314,7 +315,12 @@ export function CaseForm({
             )}
           </div>
           <Field label="Internal notes" className="span-2">
-            <textarea className="input" rows={2} {...form.register("notes")} />
+            <textarea
+              className="input"
+              rows={2}
+              placeholder="Add context for your team"
+              {...form.register("notes")}
+            />
           </Field>
         </div>
         <p className="muted text-xs">
@@ -405,6 +411,7 @@ export function ActionForm({
           <input
             className="input"
             value={value.title}
+            placeholder="Describe the action to complete"
             onChange={(e) => patch({ title: e.target.value })}
             required
           />
@@ -456,6 +463,7 @@ export function ActionForm({
           <textarea
             className="input"
             value={value.notes}
+            placeholder="Add context for your team"
             onChange={(e) => patch({ notes: e.target.value })}
           />
         </Field>
@@ -542,6 +550,7 @@ export function EndorsementForm({
           <textarea
             className="input"
             value={value.reason}
+            placeholder="Explain why this case needs endorsement"
             onChange={(e) => patch({ reason: e.target.value })}
             disabled={partner}
             required
@@ -879,7 +888,7 @@ function CaseDetailsContent({ record: c }: { record: CaseRecord }) {
                       value={note}
                       onChange={(e) => setNote(e.target.value)}
                       required
-                      placeholder="Add context for your team…"
+                      placeholder="Add context for your team"
                     />
                   </Field>
                   <Btn variant="primary" type="submit">
@@ -1059,12 +1068,20 @@ function CaseDetailsContent({ record: c }: { record: CaseRecord }) {
               )}
               {(
                 [
-                  ["summary", "Resolution summary"],
-                  ["rootCause", "Root cause"],
-                  ["finalAction", "Final action taken"],
-                  ["closingNotes", "Closing notes"],
+                  [
+                    "summary",
+                    "Resolution summary",
+                    "Summarize how the case was resolved",
+                  ],
+                  ["rootCause", "Root cause", "Describe the root cause"],
+                  [
+                    "finalAction",
+                    "Final action taken",
+                    "Describe the final action taken",
+                  ],
+                  ["closingNotes", "Closing notes", "Add closing notes"],
                 ] as const
-              ).map(([key, label]) => (
+              ).map(([key, label, placeholder]) => (
                 <Field
                   key={key}
                   label={label}
@@ -1074,6 +1091,7 @@ function CaseDetailsContent({ record: c }: { record: CaseRecord }) {
                     className="input"
                     rows={key === "summary" ? 3 : 2}
                     value={resolution[key]}
+                    placeholder={placeholder}
                     onChange={(e) =>
                       setResolution({ ...resolution, [key]: e.target.value })
                     }

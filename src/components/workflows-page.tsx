@@ -475,6 +475,13 @@ function WorkflowBuilder({
                       "Completed",
                     ]
                   : [];
+  const actionPlaceholders: Record<string, string> = {
+    "Create action item": "Describe the action to complete",
+    "Create follow-up": "Describe the follow-up",
+    "Notify assigned employee": "Enter the employee notification message",
+    "Notify supervisor": "Enter the supervisor notification message",
+    "Escalate case": "Describe the reason for escalation",
+  };
   const actionFields = (branch: "yes" | "no") => (
     <div className={"workflow-branch " + branch}>
       <div className="branch-label">
@@ -592,9 +599,7 @@ function WorkflowBuilder({
               value={a.value}
               onChange={(e) => updateAction(branch, index, e.target.value)}
               placeholder={
-                a.type === "Generate operational report"
-                  ? "Weekly Performance Report"
-                  : "Action / notification description"
+                actionPlaceholders[a.type] || "Describe the workflow action"
               }
             />
           )}
@@ -639,6 +644,7 @@ function WorkflowBuilder({
             <input
               className="input"
               value={w.name}
+              placeholder="Enter workflow name"
               onChange={(e) => patch({ name: e.target.value })}
               required
             />
@@ -647,6 +653,7 @@ function WorkflowBuilder({
             <input
               className="input"
               value={w.description}
+              placeholder="Describe what this workflow does"
               onChange={(e) => patch({ description: e.target.value })}
             />
           </Field>
@@ -757,6 +764,9 @@ function WorkflowBuilder({
                 type="number"
                 aria-label="Condition value"
                 value={w.value}
+                placeholder={
+                  w.field === "Case age" ? "e.g. 7 days" : "e.g. 80%"
+                }
                 onChange={(e) => patch({ value: e.target.value })}
               />
             )}

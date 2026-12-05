@@ -507,7 +507,7 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
           autoFocus
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Case ID, customer, subject, employee…"
+          placeholder="Search cases, customers, employees, or modules…"
           aria-label="Global search"
         />
       </label>

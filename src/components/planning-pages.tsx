@@ -391,6 +391,7 @@ export function TeamPage() {
           {tab === "Assigned Cases" ? (
             <DataTable
               data={selectedCases}
+              searchPlaceholder="Search assigned cases…"
               columns={caseColumns}
               onRow={can(s, "cases") ? (c) => openCase(c.id) : undefined}
             />
@@ -847,6 +848,7 @@ export function ForecastPage() {
           >
             <DataTable
               data={futureRows}
+              searchPlaceholder="Search forecast results…"
               exportRowsRef={exportForecastRef}
               columns={[
                 {
@@ -1025,7 +1027,7 @@ export function ForecastPage() {
                   <input
                     className="input"
                     aria-label="Scenario name"
-                    placeholder="Scenario name"
+                    placeholder="Enter scenario name"
                     value={scenarioName}
                     onChange={(e) => setScenarioName(e.target.value)}
                   />

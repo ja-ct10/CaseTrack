@@ -44,6 +44,7 @@ export function EmployeeAvailability({
         <input
           className="input"
           value={v.schedule}
+          placeholder="e.g. Monday–Friday, 8 AM–5 PM"
           onChange={(e) => setV({ ...v, schedule: e.target.value })}
         />
       </Field>

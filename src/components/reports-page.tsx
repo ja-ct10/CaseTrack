@@ -182,6 +182,7 @@ export function ReportsPage() {
                 <input
                   className="input"
                   value={config.name}
+                  placeholder="Enter report title"
                   onChange={(e) => patch({ name: e.target.value })}
                 />
               </Field>
@@ -419,6 +420,7 @@ export function ReportsPage() {
           <Panel className="table-panel">
             <DataTable
               data={s.schedules}
+              searchPlaceholder="Search report schedules…"
               columns={[
                 { key: "name", label: "Schedule" },
                 { key: "type", label: "Report type" },
@@ -546,6 +548,7 @@ function ReportView({ report: r }: { report: Report }) {
       <div className="screen-table">
         <DataTable
           data={rows}
+          searchPlaceholder="Search report rows…"
           columns={keys.map((key) => ({ key, label: key }))}
         />
       </div>
@@ -601,6 +604,7 @@ function ScheduleForm({
           <input
             className="input"
             value={v.name}
+            placeholder="Enter schedule name"
             onChange={(e) => patch({ name: e.target.value })}
             required
           />
@@ -664,6 +668,7 @@ function ScheduleForm({
               max={28}
               value={v.day}
               onChange={(e) => patch({ day: e.target.value })}
+              placeholder="e.g. 1"
             />
           </Field>
         )}
@@ -672,7 +677,7 @@ function ScheduleForm({
             className="input"
             value={v.recipients}
             onChange={(e) => patch({ recipients: e.target.value })}
-            placeholder="supervisor@casetrack.example"
+            placeholder="supervisor@example.com, manager@example.com"
             required
           />
         </Field>

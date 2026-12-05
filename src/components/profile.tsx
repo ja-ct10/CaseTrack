@@ -30,6 +30,7 @@ export function Profile() {
         <input
           className="input"
           value={name}
+          placeholder="Enter full name"
           onChange={(e) => setName(e.target.value)}
           required
         />
@@ -39,6 +40,7 @@ export function Profile() {
           className="input"
           type="email"
           value={email}
+          placeholder="name@example.com"
           onChange={(e) => setEmail(e.target.value)}
           required
         />
