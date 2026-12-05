@@ -322,19 +322,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [now, setNow] = useState(0);
   const [selectedCase, openCase] = useState<string | null>(null);
   const [storageError, setStorageError] = useState("");
-  const replace = useCallback((next: AppState) => {
+  const replace = useCallback((next: AppState, requirePersistence = false) => {
     normalizeReportSchedules(next);
-    ref.current = next;
-    setState(next);
-    document.documentElement.classList.toggle("dark", next.theme === "dark");
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
       setStorageError("");
     } catch {
+      if (requirePersistence) {
+        throw new Error(
+          "Browser storage is full or unavailable. The workflow could not be saved.",
+        );
+      }
       setStorageError(
         "Browser storage is full or unavailable. Your changes are available in this session; export them before closing.",
       );
     }
+    ref.current = next;
+    setState(next);
+    document.documentElement.classList.toggle("dark", next.theme === "dark");
   }, []);
   useEffect(() => {
     let active = true;
@@ -376,7 +381,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!ref.current) return { ok: false };
       try {
         const result = applyCommand(ref.current, command);
-        replace(result.state);
+        replace(result.state, command.type === "workflow.save");
         setNow(Date.now());
         if (
           !quiet &&

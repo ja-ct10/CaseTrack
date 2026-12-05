@@ -1,7 +1,7 @@
 import type { AppState, ReportSchedule } from "./types";
 import { DAY, iso, localDay, periodRange, startOfDay } from "./dates";
 
-const WEEKDAYS = [
+export const WEEKDAYS = [
   "Sunday",
   "Monday",
   "Tuesday",

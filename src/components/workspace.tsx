@@ -64,6 +64,10 @@ import { CasesPage } from "./cases-page";
 import { ActionsPage, EndorsementsPage } from "./operations";
 import { ForecastPage, TeamPage } from "./planning-pages";
 import { WorkflowsPage } from "./workflows-page";
+import {
+  WorkflowNavigationProvider,
+  useWorkflowNavigation,
+} from "./workflow-builder/workflow-navigation";
 import { ReportsPage } from "./reports-page";
 import { ProcessesPage } from "./processes-page";
 import { SettingsPage, UsersPage } from "./admin-pages";
@@ -109,7 +113,7 @@ const navHref = (id: string) =>
     ? moduleLink("actions", {}, { tab: "Overdue Cases" })
     : "/" + id;
 const subscribeHydration = () => () => {};
-export function Workspace() {
+export function Workspace({ children }: { children: React.ReactNode }) {
   const app = useApp();
   const [recoveryReset, setRecoveryReset] = useState(false);
   // Keep the server and first hydration render identical even if local data
@@ -145,14 +149,22 @@ export function Workspace() {
         />
       </div>
     );
-  return <ReadyWorkspace />;
+  return (
+    <WorkflowNavigationProvider>
+      <ReadyWorkspace>{children}</ReadyWorkspace>
+    </WorkflowNavigationProvider>
+  );
 }
-function ReadyWorkspace() {
+function ReadyWorkspace({ children }: { children: React.ReactNode }) {
   const { state: s, now, commit, openCase, storageError, recover } = useData();
   const pathname = usePathname();
   const params = useSearchParams();
   const router = useRouter();
   const page = (pathname.split("/")[1] || "dashboard") as Module;
+  const workflowRoute =
+    page === "workflows" && pathname.split("/").filter(Boolean).length > 1;
+  const builderRoute = /^\/workflows\/(?:new|[^/]+\/edit)\/?$/.test(pathname);
+  const { confirmLeave } = useWorkflowNavigation();
   const nav = NAV.flatMap((g) => g.items).find((i) => i.id === page);
   const group = NAV.find((g) => g.items.some((i) => i.id === page));
   const visibleGroups = NAV.map((g) => ({
@@ -186,7 +198,12 @@ function ReadyWorkspace() {
     return () => document.removeEventListener("keydown", handler);
   }, []);
   const switchUser = (id: string) => {
-    if (commit({ type: "user.switch", id }).ok) openCase(null);
+    if (
+      id !== s.currentUserId &&
+      confirmLeave() &&
+      commit({ type: "user.switch", id }).ok
+    )
+      openCase(null);
   };
   const brand = (
     <>
@@ -235,6 +252,9 @@ function ReadyWorkspace() {
           <Link
             href={fallbackHref}
             className="brand"
+            onNavigate={(event) => {
+              if (!confirmLeave()) event.preventDefault();
+            }}
             onClick={() => setMobile(false)}
           >
             {brand}
@@ -253,6 +273,9 @@ function ReadyWorkspace() {
                   className={"nav-item " + (page === item.id ? "active" : "")}
                   aria-current={page === item.id ? "page" : undefined}
                   title={item.name}
+                  onNavigate={(event) => {
+                    if (!confirmLeave()) event.preventDefault();
+                  }}
                   onClick={() => setMobile(false)}
                 >
                   <item.icon size={17} />
@@ -304,7 +327,13 @@ function ReadyWorkspace() {
           </div>
         </div>
       </aside>
-      <div className="main-shell">
+      <div
+        className={
+          builderRoute && allowed
+            ? "main-shell workflow-builder-shell"
+            : "main-shell"
+        }
+      >
         <header className="topbar">
           <div className="breadcrumb">
             <IconBtn
@@ -399,8 +428,12 @@ function ReadyWorkspace() {
           </div>
         )}
         <main
-          className="page-content"
-          key={page + params.toString() + s.currentUserId}
+          className={
+            builderRoute && allowed
+              ? "page-content workflow-builder-content"
+              : "page-content"
+          }
+          key={pathname + "?" + params.toString() + ":" + s.currentUserId}
           id="main-content"
         >
           {!firstItem ? (
@@ -410,7 +443,11 @@ function ReadyWorkspace() {
             />
           ) : nav ? (
             allowed ? (
-              views[page]
+              workflowRoute ? (
+                children
+              ) : (
+                views[page]
+              )
             ) : (
               <Empty
                 title="This module is restricted for your demo role"
@@ -427,11 +464,13 @@ function ReadyWorkspace() {
               }
             />
           )}
-          <footer className="app-footer">
-            <span>CaseTrack · All records are fictional</span>
-            <SavedMark />
-            <span>Asia/Manila</span>
-          </footer>
+          {!(builderRoute && allowed) && (
+            <footer className="app-footer">
+              <span>CaseTrack · All records are fictional</span>
+              <SavedMark />
+              <span>Asia/Manila</span>
+            </footer>
+          )}
         </main>
       </div>
       <CaseDetails />
@@ -473,6 +512,7 @@ function FieldIdentity({ onSwitch }: { onSwitch: (id: string) => void }) {
 function SearchDialog({ onClose }: { onClose: () => void }) {
   const { state: s, openCase } = useData();
   const router = useRouter();
+  const { confirmLeave } = useWorkflowNavigation();
   const [query, setQuery] = useState("");
   const q = query.toLowerCase().trim();
   const cases = can(s, "cases")
@@ -519,6 +559,7 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
               <button
                 key={c.id}
                 onClick={() => {
+                  if (!confirmLeave()) return;
                   onClose();
                   router.push("/cases");
                   openCase(c.id);
@@ -543,6 +584,7 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
               <button
                 key={u.id}
                 onClick={() => {
+                  if (!confirmLeave()) return;
                   onClose();
                   router.push("/team?employee=" + u.id);
                 }}
@@ -563,6 +605,7 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
               <button
                 key={i.id}
                 onClick={() => {
+                  if (!confirmLeave()) return;
                   onClose();
                   router.push(navHref(i.id));
                 }}
@@ -582,6 +625,7 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
 function NotificationCenter({ onClose }: { onClose: () => void }) {
   const { state: s, commit, openCase } = useData();
   const router = useRouter();
+  const { confirmLeave } = useWorkflowNavigation();
   const [tab, setTab] = useState("All");
   const [category, setCategory] = useState("");
   const notices = s.notices.filter(
@@ -635,7 +679,7 @@ function NotificationCenter({ onClose }: { onClose: () => void }) {
                   visibleCases(s).some((c) => c.id === n.caseId)
                 )
                   openCase(n.caseId);
-              } else if (n.module && can(s, n.module))
+              } else if (n.module && can(s, n.module) && confirmLeave())
                 router.push(navHref(n.module));
             }}
           >

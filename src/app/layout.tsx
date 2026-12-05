@@ -23,9 +23,8 @@ export default function RootLayout({
       <body>
         <AppProvider>
           <Suspense fallback={<div className="boot">Opening CaseTrack…</div>}>
-            <Workspace />
+            <Workspace>{children}</Workspace>
           </Suspense>
-          {children}
           <Toaster richColors position="top-right" closeButton />
         </AppProvider>
       </body>

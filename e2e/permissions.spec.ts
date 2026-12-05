@@ -226,7 +226,9 @@ test("editing the current user's role in User Management applies access immediat
     name: "Edit Sofia Mendoza",
     exact: true,
   });
-  await dialog.getByRole("combobox", { name: /^Role/ }).selectOption("CCR Agent");
+  await dialog
+    .getByRole("combobox", { name: /^Role/ })
+    .selectOption("CCR Agent");
   await dialog.getByRole("button", { name: "Save user", exact: true }).click();
   await expect(page).toHaveURL("/dashboard");
   await expect(page.locator(".profile-trigger")).toContainText("CCR Agent");
@@ -310,19 +312,24 @@ test("contextual case and report links respect View permission and restricted no
   await expect(page.locator("tbody .case-id")).toBeDisabled();
   await page.getByRole("tab", { name: "Workflows", exact: true }).click();
   await page
-    .getByRole("button", {
+    .getByRole("link", {
       name: "Edit Weekly operational report",
       exact: true,
     })
     .click();
+  await expect(page).toHaveURL("/workflows/w4/edit");
+  await page
+    .getByRole("region", { name: "TRUE branch" })
+    .getByRole("button", { name: /Generate operational report/ })
+    .click();
+  const inspector = page.getByRole("complementary", {
+    name: "Step configuration",
+  });
   await expect(
-    page.getByLabel("Report schedule", { exact: true }),
-  ).toBeVisible();
+    inspector.getByRole("combobox", { name: "Report schedule", exact: true }),
+  ).toHaveValue("sch1");
   await expect(
-    page.getByRole("link", {
-      name: "Configure timing and format in Reports",
-      exact: true,
-    }),
+    inspector.getByRole("link", { name: "Configure in Reports", exact: true }),
   ).toHaveCount(0);
 });
 

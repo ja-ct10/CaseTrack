@@ -1,3 +1,4 @@
+import { validateWorkflow } from "./workflow-definition";
 import type {
   AppState,
   CaseRecord,
@@ -78,7 +79,7 @@ export type Command =
     }
   | { type: "endorsement.save"; record: Endorsement }
   | { type: "file.add"; record: Attachment }
-  | { type: "workflow.save"; record: Workflow }
+  | { type: "workflow.save"; record: Workflow; intent?: "edit" | "pause" }
   | { type: "workflow.delete"; id: string }
   | { type: "workflow.run"; id: string; caseId: string; at?: string }
   | { type: "workflow.due"; at: string }
@@ -1047,29 +1048,24 @@ export function applyCommand(
       s.files.push(command.record);
       break;
     }
-    case "workflow.save":
+    case "workflow.save": {
+      const existing = s.workflows.find((w) => w.id === command.record.id);
       requirePermission(
         s,
         "workflows",
-        s.workflows.some((w) => w.id === command.record.id) ? "Edit" : "Create",
+        existing || command.intent ? "Edit" : "Create",
       );
-      if (!command.record.name.trim()) throw new Error("Name the workflow.");
-      if (command.record.trigger === "Scheduled time reached") {
-        const reports = [...command.record.yes, ...command.record.no].filter(
-          (a) => a.type === "Generate operational report",
-        );
-        if (
-          reports.some(
-            (a) => !s.schedules.some((r) => r.id === a.reportScheduleId),
-          )
-        )
-          throw new Error("Choose a report schedule configured in Reports.");
-        if (new Set(reports.map((a) => a.reportScheduleId)).size > 1)
-          throw new Error("Use one report schedule per scheduled workflow.");
+      if (command.intent && !existing) throw new Error("Workflow not found.");
+      if (command.intent === "pause" && existing) {
+        existing.active = false;
+        break;
       }
+      const [issue] = validateWorkflow(s, command.record);
+      if (issue) throw new Error(issue.message);
       save(s.workflows, command.record);
       normalizeReportSchedules(s);
       break;
+    }
     case "workflow.delete":
       requirePermission(s, "workflows", "Delete");
       s.workflows = s.workflows.filter((w) => w.id !== command.id);

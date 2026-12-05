@@ -626,27 +626,52 @@ test("workflow editor tests both condition branches against shared records", asy
 }) => {
   await ready(page, "/workflows");
   await page
-    .getByRole("button", { name: "Create workflow", exact: true })
+    .getByRole("link", { name: "Create workflow", exact: true })
     .click();
-  const modal = page.getByRole("dialog");
-  await modal
-    .getByLabel("Workflow name", { exact: false })
-    .fill("Browser branch workflow");
-  await modal
-    .locator(".condition-node select")
-    .first()
-    .selectOption("Case priority");
-  await modal.locator(".condition-node select").last().selectOption("High");
-  await modal
-    .locator(".workflow-branch.yes select")
-    .first()
-    .selectOption("Create action item");
-  await modal
-    .locator(".workflow-branch.yes input")
+  await expect(page).toHaveURL("/workflows/new");
+  await expect(
+    page
+      .getByRole("navigation", { name: "Main navigation" })
+      .getByRole("link", { name: "Workflows" }),
+  ).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByLabel("Workflow name").fill("Browser branch workflow");
+  await page.getByRole("button", { name: /condition case priority/i }).click();
+  await page.getByLabel("Condition value").selectOption("High");
+  await page.getByRole("button", { name: "Add action to TRUE" }).click();
+  await page
+    .getByRole("complementary", { name: "Step library" })
+    .getByRole("button", { name: "Create action item", exact: true })
+    .click();
+  await page
+    .getByLabel("Action title")
     .fill("Browser high-priority follow-through");
-  await modal
+  await page
     .getByRole("button", { name: "Save workflow", exact: true })
     .click();
+  await expect(page).toHaveURL("/workflows");
+  await expect(
+    page.getByRole("row").filter({ hasText: "Browser branch workflow" }),
+  ).toContainText("Inactive");
+  await page
+    .getByRole("link", { name: "Edit Browser branch workflow" })
+    .click();
+  await expect(page).toHaveURL(/\/workflows\/[^/]+\/edit$/);
+  await expect(page.getByLabel("Workflow name")).toHaveValue(
+    "Browser branch workflow",
+  );
+  await page.getByRole("button", { name: "Add action to FALSE" }).click();
+  await page
+    .getByRole("complementary", { name: "Step library" })
+    .getByRole("button", { name: "Create action item", exact: true })
+    .click();
+  await page
+    .getByLabel("Action title")
+    .fill("Browser alternate follow-through");
+  await page
+    .getByRole("button", { name: "Save workflow", exact: true })
+    .click();
+  await expect(page).toHaveURL("/workflows");
   await page
     .getByRole("tab", { name: "Testing & Simulation", exact: true })
     .click();
@@ -694,5 +719,11 @@ test("workflow editor tests both condition branches against shared records", asy
   await testModal
     .getByRole("button", { name: "Run Test", exact: true })
     .click();
-  await expect(testModal.locator(".record-card")).toContainText("Skipped");
+  await expect(testModal.locator(".record-card")).toContainText("Success");
+  const alternate = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem("casetrack.demo.v1")!).actions.some(
+      (a: { title: string }) => a.title === "Browser alternate follow-through",
+    ),
+  );
+  expect(alternate).toBe(true);
 });
