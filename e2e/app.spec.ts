@@ -464,16 +464,16 @@ test("circular avatars and profile controls work across themes and layouts", asy
     ).toBeVisible();
     await page.keyboard.press("Escape");
     await page.goto("/cases");
+    await expect(page).toHaveURL("/dashboard");
     await expect(
-      page.getByText("This module is restricted for your demo role", {
-        exact: true,
-      }),
+      page.getByRole("heading", { name: "Dashboard", exact: true }),
     ).toBeVisible();
     await page.locator(".profile-trigger").click();
     await page
       .getByRole("menuitem")
       .filter({ hasText: "Administrator" })
       .click();
+    await page.goto("/cases");
     await expect(
       page.getByRole("heading", { name: "Cases", exact: true }),
     ).toBeVisible();
@@ -540,11 +540,10 @@ test("staffing example and role restrictions behave consistently", async ({
   await page.getByRole("menuitem").filter({ hasText: "Management" }).click();
   await expect(page.locator(".profile-trigger")).toContainText("Management");
   await page.goto("/cases");
+  await expect(page).toHaveURL("/dashboard");
   await expect(
-    page.getByText("This module is restricted for your demo role", {
-      exact: true,
-    }),
-  ).toBeVisible();
+    page.getByRole("heading", { name: "Cases", exact: true }),
+  ).toHaveCount(0);
 });
 
 test("CSV preview rejects invalid dates and imports valid rows", async ({

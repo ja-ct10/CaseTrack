@@ -401,7 +401,7 @@ export function ReportsPage() {
             <span>
               Schedules and recipient delivery are simulated. Reports are
               generated locally and no email is sent.
-              {can(s, "workflows", "Edit") && (
+              {can(s, "workflows") && can(s, "workflows", "Edit") && (
                 <Link
                   className="text-link"
                   href={moduleLink(

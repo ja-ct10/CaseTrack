@@ -17,7 +17,6 @@ import {
   FolderKanban,
   GitBranch,
   LayoutDashboard,
-  LockKeyhole,
   Menu,
   Moon,
   Search,
@@ -44,7 +43,7 @@ import {
   queueMatches,
 } from "@/lib/selectors";
 import { dateTime } from "@/lib/dates";
-import { MODULES, ROLES, type Module } from "@/lib/types";
+import { ROLES, type Module } from "@/lib/types";
 import {
   Avatar,
   Badge,
@@ -105,6 +104,10 @@ const NAV = [
     ],
   },
 ];
+const navHref = (id: string) =>
+  id === "actions"
+    ? moduleLink("actions", {}, { tab: "Overdue Cases" })
+    : "/" + id;
 const subscribeHydration = () => () => {};
 export function Workspace() {
   const app = useApp();
@@ -152,6 +155,13 @@ function ReadyWorkspace() {
   const page = (pathname.split("/")[1] || "dashboard") as Module;
   const nav = NAV.flatMap((g) => g.items).find((i) => i.id === page);
   const group = NAV.find((g) => g.items.some((i) => i.id === page));
+  const visibleGroups = NAV.map((g) => ({
+    ...g,
+    items: g.items.filter((item) => can(s, item.id as Module)),
+  })).filter((g) => g.items.length > 0);
+  const firstItem = visibleGroups[0]?.items[0];
+  const fallbackHref = firstItem ? navHref(firstItem.id) : null;
+  const allowed = !!nav && can(s, page);
   const [collapsed, setCollapsed] = useState(false);
   const [mobile, setMobile] = useState(false);
   const [search, setSearch] = useState(false);
@@ -161,6 +171,9 @@ function ReadyWorkspace() {
   const unread = s.notices.filter(
     (n) => n.userId === user.id && !n.read,
   ).length;
+  useEffect(() => {
+    if (nav && !allowed && fallbackHref) router.replace(fallbackHref);
+  }, [nav, allowed, fallbackHref, router]);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "k") {
@@ -173,12 +186,22 @@ function ReadyWorkspace() {
     return () => document.removeEventListener("keydown", handler);
   }, []);
   const switchUser = (id: string) => {
-    commit({ type: "user.switch", id });
-    openCase(null);
-    const next = { ...s, currentUserId: id };
-    const accessible = MODULES.find((m) => can(next, m)) || "dashboard";
-    if (!can(next, page)) router.push("/" + accessible);
+    if (commit({ type: "user.switch", id }).ok) openCase(null);
   };
+  const brand = (
+    <>
+      <div className="brand-symbol">
+        <BriefcaseBusiness size={22} />
+      </div>
+      <div className="brand-copy">
+        <strong>
+          CaseTrack
+          <span />
+        </strong>
+        <span>CASE RESOLUTION WORKSPACE</span>
+      </div>
+    </>
+  );
   const views: Record<Module, React.ReactNode> = {
     dashboard: <Dashboard />,
     cases: <CasesPage />,
@@ -208,75 +231,48 @@ function ReadyWorkspace() {
         />
       )}
       <aside className="sidebar">
-        <Link
-          href="/dashboard"
-          className="brand"
-          onClick={() => setMobile(false)}
-        >
-          <div className="brand-symbol">
-            <BriefcaseBusiness size={22} />
-          </div>
-          <div className="brand-copy">
-            <strong>
-              CaseTrack
-              <span />
-            </strong>
-            <span>CASE RESOLUTION WORKSPACE</span>
-          </div>
-        </Link>
+        {fallbackHref ? (
+          <Link
+            href={fallbackHref}
+            className="brand"
+            onClick={() => setMobile(false)}
+          >
+            {brand}
+          </Link>
+        ) : (
+          <div className="brand">{brand}</div>
+        )}
         <nav className="primary-nav" aria-label="Main navigation">
-          {NAV.map((g) => (
+          {visibleGroups.map((g) => (
             <div className="nav-group" key={g.label}>
               <div className="nav-group-label">{g.label}</div>
-              {g.items.map((item) => {
-                const allowed = can(s, item.id as Module);
-                const inner = (
-                  <>
-                    <item.icon size={17} />
-                    <span>{item.name}</span>
-                    {item.id === "actions" && allowed && (
-                      <b title="Current overdue cases">
-                        {
-                          actionQueue(s, {}, now).filter((row) =>
-                            queueMatches(
-                              row,
-                              "Overdue Cases",
-                              now,
-                              s.settings.approachingHours,
-                            ),
-                          ).length
-                        }
-                      </b>
-                    )}
-                    {!allowed && <LockKeyhole size={12} />}
-                  </>
-                );
-                return allowed ? (
-                  <Link
-                    key={item.id}
-                    href={
-                      item.id === "actions"
-                        ? moduleLink("actions", {}, { tab: "Overdue Cases" })
-                        : "/" + item.id
-                    }
-                    className={"nav-item " + (page === item.id ? "active" : "")}
-                    aria-current={page === item.id ? "page" : undefined}
-                    title={item.name}
-                    onClick={() => setMobile(false)}
-                  >
-                    {inner}
-                  </Link>
-                ) : (
-                  <button
-                    className="nav-item locked"
-                    disabled
-                    title={"Unavailable to " + user.role}
-                    key={item.id}
-                  >
-                    {inner}
-                  </button>
-                );
-              })}
+              {g.items.map((item) => (
+                <Link
+                  key={item.id}
+                  href={navHref(item.id)}
+                  className={"nav-item " + (page === item.id ? "active" : "")}
+                  aria-current={page === item.id ? "page" : undefined}
+                  title={item.name}
+                  onClick={() => setMobile(false)}
+                >
+                  <item.icon size={17} />
+                  <span>{item.name}</span>
+                  {item.id === "actions" && (
+                    <b title="Current overdue cases">
+                      {
+                        actionQueue(s, {}, now).filter((row) =>
+                          queueMatches(
+                            row,
+                            "Overdue Cases",
+                            now,
+                            s.settings.approachingHours,
+                          ),
+                        ).length
+                      }
+                    </b>
+                  )}
+                </Link>
+              ))}
             </div>
           ))}
         </nav>
@@ -407,19 +403,28 @@ function ReadyWorkspace() {
           key={page + params.toString() + s.currentUserId}
           id="main-content"
         >
-          {nav ? (
-            can(s, page) ? (
+          {!firstItem ? (
+            <Empty
+              title="No modules available"
+              text="Your current role has no module View permissions. Contact an administrator or use the profile menu to switch demo roles."
+            />
+          ) : nav ? (
+            allowed ? (
               views[page]
             ) : (
               <Empty
                 title="This module is restricted for your demo role"
-                text="Use the profile menu to explore an authorized role."
+                text="Opening your first available module."
               />
             )
           ) : (
             <Empty
               title="Page not found"
-              action={<Link href="/dashboard">Return to dashboard</Link>}
+              action={
+                fallbackHref && (
+                  <Link href={fallbackHref}>Return to {firstItem.name}</Link>
+                )
+              }
             />
           )}
           <footer className="app-footer">
@@ -559,7 +564,7 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
                 key={i.id}
                 onClick={() => {
                   onClose();
-                  router.push("/" + i.id);
+                  router.push(navHref(i.id));
                 }}
               >
                 <i.icon size={16} />
@@ -624,8 +629,14 @@ function NotificationCenter({ onClose }: { onClose: () => void }) {
             onClick={() => {
               commit({ type: "notice.read", id: n.id });
               onClose();
-              if (n.caseId) openCase(n.caseId);
-              else if (n.module) router.push("/" + n.module);
+              if (n.caseId) {
+                if (
+                  can(s, "cases") &&
+                  visibleCases(s).some((c) => c.id === n.caseId)
+                )
+                  openCase(n.caseId);
+              } else if (n.module && can(s, n.module))
+                router.push(navHref(n.module));
             }}
           >
             <span className="notification-icon">

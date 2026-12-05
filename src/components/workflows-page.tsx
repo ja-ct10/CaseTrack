@@ -313,6 +313,7 @@ export function WorkflowsPage() {
                   e.caseId ? (
                     <button
                       className="case-id"
+                      disabled={!can(s, "cases")}
                       onClick={() => openCase(e.caseId)}
                     >
                       {e.caseId}
@@ -560,19 +561,21 @@ function WorkflowBuilder({
                   })
                 }
               />
-              <Link
-                className="text-link"
-                href={moduleLink(
-                  "reports",
-                  {},
-                  {
-                    tab: "Report Schedules",
-                    schedule: a.reportScheduleId || "",
-                  },
-                )}
-              >
-                Configure timing and format in Reports
-              </Link>
+              {can(s, "reports") && (
+                <Link
+                  className="text-link"
+                  href={moduleLink(
+                    "reports",
+                    {},
+                    {
+                      tab: "Report Schedules",
+                      schedule: a.reportScheduleId || "",
+                    },
+                  )}
+                >
+                  Configure timing and format in Reports
+                </Link>
+              )}
             </>
           ) : a.type === "Generate operational report" ? (
             <Select

@@ -411,7 +411,11 @@ export function EndorsementsPage() {
               ? "END-" + e.id.slice(-6).toUpperCase()
               : e.id}
           </strong>
-          <button className="case-id" onClick={() => openCase(e.caseId)}>
+          <button
+            className="case-id"
+            disabled={!can(s, "cases")}
+            onClick={() => openCase(e.caseId)}
+          >
             {e.caseId}
           </button>
         </div>
@@ -475,7 +479,11 @@ export function EndorsementsPage() {
         can(s, "endorsements", "Edit") ? (
           <Btn onClick={() => setEditing(e)}>Update</Btn>
         ) : (
-          <Btn variant="ghost" onClick={() => openCase(e.caseId)}>
+          <Btn
+            variant="ghost"
+            disabled={!can(s, "cases")}
+            onClick={() => openCase(e.caseId)}
+          >
             View
           </Btn>
         ),
@@ -588,7 +596,7 @@ export function EndorsementsPage() {
             data={rows}
             exportRowsRef={exportRowsRef}
             columns={columns}
-            onRow={(e) => openCase(e.caseId)}
+            onRow={can(s, "cases") ? (e) => openCase(e.caseId) : undefined}
             searchPlaceholder="Search endorsements, offices, cases…"
           />
         </Panel>

@@ -176,16 +176,27 @@ test("all five roles retain module restrictions and can edit only their profile 
     await page.getByRole("menuitem").filter({ hasText: role }).click();
     await expect(page.getByRole("menu")).toBeHidden();
     await expect(page.locator(".profile-trigger")).toContainText(role);
+    await expect(page.locator(".primary-nav .nav-item")).toHaveCount(
+      allowed.length,
+    );
+    expect(
+      await page
+        .locator(".primary-nav .nav-item")
+        .evaluateAll((items) =>
+          items.map((item) =>
+            new URL((item as HTMLAnchorElement).href).pathname.slice(1),
+          ),
+        ),
+    ).toEqual(allowed);
+    await expect(
+      page.locator(".primary-nav button, .primary-nav .locked"),
+    ).toHaveCount(0);
     for (const moduleName of modules) {
       await page.goto("/" + moduleName);
-      if (allowed.includes(moduleName))
-        await expect(page.locator(".page-content h1")).toBeVisible();
-      else
-        await expect(
-          page.getByText("This module is restricted for your demo role", {
-            exact: true,
-          }),
-        ).toBeVisible();
+      await expect(page).toHaveURL(
+        "/" + (allowed.includes(moduleName) ? moduleName : allowed[0]),
+      );
+      await expect(page.locator(".page-content h1")).toBeVisible();
     }
     await page.locator(".profile-trigger").click();
     await expect(

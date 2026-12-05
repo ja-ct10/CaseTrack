@@ -322,9 +322,6 @@ input[type="checkbox"] {
   text-align: center;
   padding: 1px 4px;
 }
-.nav-item.locked {
-  opacity: 0.42;
-}
 .sidebar-bottom {
   margin-top: auto;
 }
@@ -2432,9 +2429,6 @@ tbody > tr:last-child > td {
   justify-content: center;
   padding: 15px 0;
 }
-.sidebar-collapsed .nav-item > svg:last-child:not(:first-child) {
-  display: none;
-}
 
 @media (min-width: 1600px) {
   .page-content {
@@ -2551,9 +2545,6 @@ tbody > tr:last-child > td {
     padding: 15px 0;
   }
   .collapse-btn {
-    display: none;
-  }
-  .nav-item > svg:last-child:not(:first-child) {
     display: none;
   }
   .dashboard-secondary {
