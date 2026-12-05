@@ -317,9 +317,10 @@ test("quick case export includes the search results across pages", async ({
     .getByRole("checkbox", { name: /^Select CCR-/ })
     .first()
     .check();
-  await expect(page.locator(".bulk-toolbar")).toContainText("1 selected");
+  const bulkActions = page.getByRole("group", { name: "Bulk case actions" });
+  await expect(bulkActions).toContainText("1 selected");
   await page.getByRole("button", { name: /^All cases/ }).click();
-  await expect(page.locator(".bulk-toolbar")).toHaveCount(0);
+  await expect(bulkActions).toBeHidden();
   await expect(
     page.getByRole("textbox", {
       name: "Search cases, customers, agents…",

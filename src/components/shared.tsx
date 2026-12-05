@@ -470,6 +470,38 @@ export function Confirm({
     </Modal>
   );
 }
+export function FloatingBulkActionBar({
+  label,
+  selectedCount,
+  onClear,
+  children,
+}: {
+  label: string;
+  selectedCount: number;
+  onClear: () => void;
+  children: ReactNode;
+}) {
+  const visible = selectedCount > 0;
+  return (
+    <div
+      className="floating-bulk-actions"
+      data-visible={visible}
+      inert={!visible}
+    >
+      <div className="floating-bulk-card" role="group" aria-label={label}>
+        <div className="floating-bulk-selection">
+          <span className="floating-bulk-count" role="status">
+            {selectedCount} selected
+          </span>
+          <IconBtn label="Clear selection" onClick={onClear}>
+            <X size={16} />
+          </IconBtn>
+        </div>
+        <div className="floating-bulk-controls">{children}</div>
+      </div>
+    </div>
+  );
+}
 export interface Col<T> {
   key: string;
   label: string;
@@ -482,7 +514,8 @@ export function DataTable<T extends { id: string }>({
   columns,
   onRow,
   selectable = false,
-  onSelection,
+  selectionScopeKey,
+  renderSelectionActions,
   searchPlaceholder = "Search records…",
   pageSize = 10,
   toolbar,
@@ -492,7 +525,11 @@ export function DataTable<T extends { id: string }>({
   columns: Col<T>[];
   onRow?: (row: T) => void;
   selectable?: boolean;
-  onSelection?: (ids: string[]) => void;
+  selectionScopeKey?: string;
+  renderSelectionActions?: (selection: {
+    selectedIds: string[];
+    clearSelection: () => void;
+  }) => ReactNode;
   searchPlaceholder?: string;
   pageSize?: number;
   toolbar?: ReactNode;
@@ -506,6 +543,8 @@ export function DataTable<T extends { id: string }>({
     ),
   );
   const [selection, setSelection] = useState<RowSelectionState>({});
+  const [previousSelectionScopeKey, setPreviousSelectionScopeKey] =
+    useState(selectionScopeKey);
   const defs = useMemo<ColumnDef<T>[]>(
     () => [
       ...(selectable
@@ -522,6 +561,10 @@ export function DataTable<T extends { id: string }>({
                   aria-label="Select all visible rows"
                   checked={table.getIsAllPageRowsSelected()}
                   onChange={table.getToggleAllPageRowsSelectedHandler()}
+                  ref={(input) => {
+                    if (input)
+                      input.indeterminate = table.getIsSomePageRowsSelected();
+                  }}
                 />
               ),
               cell: ({
@@ -577,14 +620,10 @@ export function DataTable<T extends { id: string }>({
       columnVisibility: visibility,
       rowSelection: selection,
     },
-    onGlobalFilterChange: setSearch,
     onSortingChange: setSorting,
     onColumnVisibilityChange: setVisibility,
-    onRowSelectionChange: (updater) => {
-      const next = typeof updater === "function" ? updater(selection) : updater;
-      setSelection(next);
-      onSelection?.(Object.keys(next).filter((k) => next[k]));
-    },
+    enableRowSelection: selectable,
+    onRowSelectionChange: setSelection,
     getRowId: (row) => row.id,
     getCoreRowModel: getCoreRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
@@ -593,6 +632,22 @@ export function DataTable<T extends { id: string }>({
     initialState: { pagination: { pageSize } },
     autoResetPageIndex: true,
   });
+  const selectionSize = Object.keys(selection).length;
+  const selectedIds =
+    selectable && selectionSize > 0
+      ? table.getFilteredSelectedRowModel().flatRows.map((row) => row.id)
+      : [];
+  if (previousSelectionScopeKey !== selectionScopeKey) {
+    setPreviousSelectionScopeKey(selectionScopeKey);
+    if (selectionSize > 0) setSelection({});
+  } else if (selectedIds.length !== selectionSize) {
+    // A refreshed result set can invalidate a selection even with the same filters.
+    setSelection({});
+  }
+  const updateSearch = (value: string) => {
+    setSearch(value);
+    if (selectionSize > 0) setSelection({});
+  };
   useEffect(() => {
     if (exportRowsRef)
       exportRowsRef.current = () =>
@@ -610,10 +665,10 @@ export function DataTable<T extends { id: string }>({
             aria-label={searchPlaceholder}
             placeholder={searchPlaceholder}
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => updateSearch(e.target.value)}
           />
           {search && (
-            <button aria-label="Clear search" onClick={() => setSearch("")}>
+            <button aria-label="Clear search" onClick={() => updateSearch("")}>
               <X size={13} />
             </button>
           )}
@@ -705,8 +760,8 @@ export function DataTable<T extends { id: string }>({
       </div>
       <div className="table-footer">
         <span>
-          {Object.values(selection).filter(Boolean).length > 0
-            ? Object.values(selection).filter(Boolean).length + " selected"
+          {!renderSelectionActions && selectedIds.length > 0
+            ? selectedIds.length + " selected"
             : "Showing " +
               table.getRowModel().rows.length +
               " of " +
@@ -749,6 +804,11 @@ export function DataTable<T extends { id: string }>({
           )}
         </div>
       </div>
+      {selectable &&
+        renderSelectionActions?.({
+          selectedIds,
+          clearSelection: () => table.resetRowSelection(true),
+        })}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Papa from "papaparse";
 import {
@@ -41,6 +41,7 @@ import {
   Confirm,
   DataTable,
   Field,
+  FloatingBulkActionBar,
   Header,
   Modal,
   Panel,
@@ -49,6 +50,109 @@ import {
 } from "./shared";
 import { readFilters } from "@/lib/navigation";
 import { CaseForm } from "./case-tools";
+
+const BULK_STATUSES = [
+  "In Progress",
+  "Pending",
+  "Closed",
+  "Reopened",
+] as const satisfies readonly Status[];
+const EMPTY_BULK_DRAFT = { status: "", agentId: "", confirming: false };
+
+function CaseBulkActions({
+  selectedIds,
+  clearSelection,
+  canChangeStatus,
+  canAssign,
+}: {
+  selectedIds: string[];
+  clearSelection: () => void;
+  canChangeStatus: boolean;
+  canAssign: boolean;
+}) {
+  const { state, commit } = useData();
+  const [draft, setDraft] = useState(EMPTY_BULK_DRAFT);
+  if (!selectedIds.length && draft !== EMPTY_BULK_DRAFT) {
+    setDraft(EMPTY_BULK_DRAFT);
+  }
+
+  const agents = canAssign
+    ? state.employees.filter((user) => user.role === "CCR Agent" && user.active)
+    : [];
+  const assignee = agents.find((user) => user.id === draft.agentId);
+  const status = canChangeStatus
+    ? BULK_STATUSES.find((option) => option === draft.status)
+    : undefined;
+  const canApply = selectedIds.length > 0 && Boolean(status || assignee);
+
+  return (
+    <>
+      <FloatingBulkActionBar
+        label="Bulk case actions"
+        selectedCount={selectedIds.length}
+        onClear={clearSelection}
+      >
+        {canChangeStatus && (
+          <Select
+            label="Bulk status"
+            value={status || ""}
+            onChange={(value) =>
+              setDraft((current) => ({ ...current, status: value }))
+            }
+            options={[...BULK_STATUSES]}
+            placeholder="Status"
+          />
+        )}
+        {canAssign && (
+          <Select
+            label="Bulk assignment"
+            value={assignee?.id || ""}
+            onChange={(agentId) =>
+              setDraft((current) => ({ ...current, agentId }))
+            }
+            options={agents.map((user) => ({
+              value: user.id,
+              label: user.name,
+            }))}
+            placeholder="Assign"
+          />
+        )}
+        <Btn
+          variant="primary"
+          disabled={!canApply}
+          onClick={() =>
+            setDraft((current) => ({ ...current, confirming: true }))
+          }
+        >
+          Apply
+        </Btn>
+      </FloatingBulkActionBar>
+      <Confirm
+        open={draft.confirming && canApply}
+        onClose={() =>
+          setDraft((current) => ({ ...current, confirming: false }))
+        }
+        title="Apply bulk update?"
+        text="All selected cases must support this change. Invalid transitions reject the entire update."
+        onConfirm={() => {
+          if (
+            canApply &&
+            commit({
+              type: "case.bulk",
+              ids: selectedIds,
+              status,
+              agentId: assignee?.id,
+              departmentId: assignee?.departmentId,
+            }).ok
+          ) {
+            clearSelection();
+          }
+        }}
+      />
+    </>
+  );
+}
+
 export function CasesPage() {
   const { state: s, now, commit, openCase, refresh } = useData();
   const params = useSearchParams();
@@ -64,10 +168,6 @@ export function CasesPage() {
   const [priority, setPriority] = useState(initial.priority || "");
   const [category, setCategory] = useState(initial.category || "");
   const [bucket, setBucket] = useState(params.get("bucket") || "");
-  const [selected, setSelected] = useState<string[]>([]);
-  const [bulkStatus, setBulkStatus] = useState("");
-  const [bulkAgent, setBulkAgent] = useState("");
-  const [confirmBulk, setConfirmBulk] = useState(false);
   const [tableVersion, setTableVersion] = useState(0);
   const [dragging, setDragging] = useState("");
   const [kanbanSearch, setKanbanSearch] = useState("");
@@ -81,16 +181,26 @@ export function CasesPage() {
   const cutoff = snapshot
     ? iso(Math.min(now, Date.parse(to + "T23:59:59.999+08:00")))
     : iso(now);
-  const scope = {
-    from,
-    to,
-    departmentId: dept,
-    agentId: agent,
-    status,
-    priority,
-    category,
-  };
-  const filtered = selectCaseBucket(s, scope, bucket, now);
+  const scope = useMemo(
+    () => ({
+      from,
+      to,
+      departmentId: dept,
+      agentId: agent,
+      status,
+      priority,
+      category,
+    }),
+    [from, to, dept, agent, status, priority, category],
+  );
+  const filtered = useMemo(
+    () => selectCaseBucket(s, scope, bucket, now),
+    [s, scope, bucket, now],
+  );
+  const canBulkUpdate =
+    can(s, "cases") && currentUser(s).role !== "Partner Office Staff";
+  const canBulkStatus = canBulkUpdate && can(s, "cases", "Edit");
+  const canBulkAssign = canBulkUpdate && can(s, "cases", "Assign");
   const overview = (b: string) => selectCaseBucket(s, scope, b, now).length;
   const columns: Col<CaseRecord>[] = [
     {
@@ -360,7 +470,6 @@ export function CasesPage() {
             className={bucket === b ? "active" : ""}
             onClick={() => {
               setBucket(String(b));
-              setSelected([]);
               setKanbanSearch("");
               setTableVersion((version) => version + 1);
             }}
@@ -472,45 +581,26 @@ export function CasesPage() {
             </Btn>
           </div>
         )}
-        {selected.length > 0 && can(s, "cases", "Edit") && (
-          <div className="bulk-toolbar">
-            <strong>{selected.length} selected</strong>
-            <Select
-              value={bulkStatus}
-              onChange={setBulkStatus}
-              options={["In Progress", "Pending", "Closed", "Reopened"]}
-              placeholder="Bulk status"
-            />
-            {can(s, "cases", "Assign") && (
-              <Select
-                value={bulkAgent}
-                onChange={setBulkAgent}
-                options={s.employees
-                  .filter((u) => u.role === "CCR Agent")
-                  .map((u) => ({ value: u.id, label: u.name }))}
-                placeholder="Bulk assignment"
-              />
-            )}
-            <Btn
-              variant="primary"
-              disabled={!bulkStatus && !bulkAgent}
-              onClick={() => setConfirmBulk(true)}
-            >
-              Apply
-            </Btn>
-          </div>
-        )}
         {view === "Table" ? (
           <DataTable
             exportRowsRef={exportRowsRef}
             key={tableVersion}
             data={filtered}
             columns={columns}
-            selectable={
-              can(s, "cases", "Edit") &&
-              currentUser(s).role !== "Partner Office Staff"
-            }
-            onSelection={setSelected}
+            selectable={canBulkStatus || canBulkAssign}
+            selectionScopeKey={JSON.stringify([
+              scope,
+              bucket,
+              canBulkStatus,
+              canBulkAssign,
+            ])}
+            renderSelectionActions={(selection) => (
+              <CaseBulkActions
+                {...selection}
+                canChangeStatus={canBulkStatus}
+                canAssign={canBulkAssign}
+              />
+            )}
             onRow={(c) => openCase(c.id)}
             searchPlaceholder="Search cases, customers, agents…"
           />
@@ -613,29 +703,6 @@ export function CasesPage() {
         )}
       </Panel>
       {create && <CaseForm onClose={() => setCreate(false)} />}
-      <Confirm
-        open={confirmBulk}
-        onClose={() => setConfirmBulk(false)}
-        title="Apply bulk update?"
-        text="All selected cases must support this change. Invalid transitions reject the entire update."
-        onConfirm={() => {
-          const u = s.employees.find((u) => u.id === bulkAgent);
-          if (
-            commit({
-              type: "case.bulk",
-              ids: selected,
-              status: (bulkStatus as Status) || undefined,
-              agentId: bulkAgent || undefined,
-              departmentId: u?.departmentId,
-            }).ok
-          ) {
-            setSelected([]);
-            setTableVersion((v) => v + 1);
-            setBulkAgent("");
-            setBulkStatus("");
-          }
-        }}
-      />
       {preview && (
         <Modal
           open
