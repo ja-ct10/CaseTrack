@@ -19,8 +19,6 @@ import {
   CartesianGrid,
   Cell,
   Legend,
-  Line,
-  LineChart,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -31,9 +29,10 @@ import {
 import { useData } from "@/lib/store";
 import {
   can,
-  currentUser,
   METRIC_HELP,
   metrics,
+  actionQueue,
+  queueMatches,
   series,
   workload,
 } from "@/lib/selectors";
@@ -41,13 +40,13 @@ import {
   DAY,
   dateLabel,
   daysOld,
-  iso,
   localDay,
   number,
   periodRange,
   startOfDay,
 } from "@/lib/dates";
 import { STATUSES } from "@/lib/types";
+import { moduleLink } from "@/lib/navigation";
 import { exportCSV } from "@/lib/export";
 import { Avatar, Badge, Btn, Header, Metric, Panel, Select } from "./shared";
 const COLORS = [
@@ -137,32 +136,24 @@ export function Dashboard() {
     .map((u) => {
       const w = workload(s, u, now);
       const um = metrics(s, { ...f, agentId: u.id }, now);
-      return { ...w, periodResolved: um.resolved };
+      return {
+        ...w,
+        average: um.averageDays || 0,
+        periodResolved: um.resolved,
+      };
     })
     .sort((a, b) => b.periodResolved - a.periodResolved);
-  const activeIds = new Set(m.active.map((c) => c.id));
-  const dueToday = m.active.filter((c) => localDay(c.dueAt) === localDay(now));
-  const followups = s.actions.filter(
-    (a) =>
-      activeIds.has(a.caseId) &&
-      a.type === "Follow-up" &&
-      a.status === "Pending",
-  );
-  const endorsements = s.endorsements.filter(
-    (e) =>
-      activeIds.has(e.caseId) && !["Completed", "Responded"].includes(e.status),
-  );
-  const unassigned = m.active.filter((c) => !c.agentId);
+  const currentScope = { departmentId: dept, agentId: agent };
+  const queue = actionQueue(s, currentScope, now);
+  const count = (bucket: string) =>
+    queue.filter((row) =>
+      queueMatches(row, bucket, now, s.settings.approachingHours),
+    ).length;
   const delta = (a: number, b: number) => (b ? ((a - b) / b) * 100 : null);
+  const canDrill = can(s, "cases") || can(s, "reports");
   const drill = (bucket: string) =>
     router.push(
-      "/cases?" +
-        new URLSearchParams({
-          ...range,
-          department: dept,
-          agent,
-          bucket,
-        }).toString(),
+      moduleLink(can(s, "cases") ? "cases" : "reports", f, { bucket }),
     );
   const kpis = [
     {
@@ -233,20 +224,8 @@ export function Dashboard() {
   return (
     <>
       <Header
-        eyebrow="Your operational overview"
-        title={
-          "Good " +
-          (new Date(now + 8 * 3600000).getUTCHours() < 12
-            ? "morning"
-            : "afternoon") +
-          ", " +
-          currentUser(s).name.split(" ")[0]
-        }
-        description={
-          "Here’s where your team stands. " +
-          dateLabel(iso(now), { weekday: "long" }) +
-          "."
-        }
+        title="Dashboard"
+        description="Case performance for the selected reporting period, with a separate current operational summary."
         actions={
           <>
             <Btn onClick={refresh}>
@@ -297,7 +276,10 @@ export function Dashboard() {
                 type="date"
                 value={range.from}
                 max={range.to}
-                onChange={(e) => setRange({ ...range, from: e.target.value })}
+                onChange={(e) => {
+                  if (e.target.value && e.target.value <= range.to)
+                    setRange({ ...range, from: e.target.value });
+                }}
               />
               <input
                 aria-label="End date"
@@ -306,7 +288,14 @@ export function Dashboard() {
                 value={range.to}
                 min={range.from}
                 max={localDay(now)}
-                onChange={(e) => setRange({ ...range, to: e.target.value })}
+                onChange={(e) => {
+                  if (
+                    e.target.value &&
+                    e.target.value >= range.from &&
+                    e.target.value <= localDay(now)
+                  )
+                    setRange({ ...range, to: e.target.value });
+                }}
               />
             </>
           )}
@@ -354,13 +343,13 @@ export function Dashboard() {
                 ? "At reporting cutoff"
                 : "vs. previous period"
             }
-            onClick={() => drill(k.bucket)}
+            onClick={canDrill ? () => drill(k.bucket) : undefined}
           />
         ))}
       </div>
       <div className="dashboard-main">
         <Panel
-          title="Incoming vs. resolved cases"
+          title="Case volume: incoming and resolved"
           subtitle={
             dateLabel(startOfDay(range.from)) +
             " – " +
@@ -433,9 +422,13 @@ export function Dashboard() {
       <div className="dashboard-secondary">
         <Panel
           title="Action Center"
-          subtitle="Keep the next step moving"
+          subtitle="Current work · department and employee scope"
           actions={
-            <Btn variant="ghost" onClick={() => router.push("/actions")}>
+            <Btn
+              variant="ghost"
+              disabled={!can(s, "actions")}
+              onClick={() => router.push(moduleLink("actions", currentScope))}
+            >
               View all
               <ArrowRight size={14} />
             </Btn>
@@ -445,36 +438,64 @@ export function Dashboard() {
             {[
               {
                 label: "Overdue cases",
-                value: m.overdue,
+                value: count("Overdue Cases"),
                 tone: "red",
-                href: "/actions?tab=Overdue",
+                href: moduleLink("actions", currentScope, {
+                  tab: "Overdue Cases",
+                }),
+                allowed: can(s, "actions"),
               },
               {
                 label: "Due today",
-                value: dueToday.length,
+                value: count("Cases Due Today"),
                 tone: "amber",
-                href: "/actions?tab=Due+Today",
+                href: moduleLink("actions", currentScope, {
+                  tab: "Cases Due Today",
+                }),
+                allowed: can(s, "actions"),
               },
               {
                 label: "Pending follow-ups",
-                value: followups.length,
+                value: count("Follow-ups"),
                 tone: "blue",
-                href: "/actions?tab=Follow-ups",
+                href: moduleLink("actions", currentScope, {
+                  tab: "Follow-ups",
+                }),
+                allowed: can(s, "actions"),
               },
               {
                 label: "Pending endorsements",
-                value: endorsements.length,
+                value: count("Endorsements"),
                 tone: "purple",
-                href: "/endorsements",
+                href: moduleLink("endorsements", currentScope, {
+                  bucket: "pending",
+                }),
+                allowed: can(s, "endorsements"),
               },
               {
                 label: "Unassigned cases",
-                value: unassigned.length,
+                value: count("Unassigned"),
                 tone: "gray",
-                href: "/cases?bucket=unassigned",
+                href: moduleLink("cases", currentScope, {
+                  bucket: "unassigned",
+                }),
+                allowed: can(s, "cases"),
+              },
+              {
+                label: "Approaching deadlines",
+                value: count("Approaching"),
+                tone: "amber",
+                href: moduleLink("actions", currentScope, {
+                  tab: "Approaching",
+                }),
+                allowed: can(s, "actions"),
               },
             ].map((item) => (
-              <button key={item.label} onClick={() => router.push(item.href)}>
+              <button
+                key={item.label}
+                disabled={!item.allowed}
+                onClick={() => router.push(item.href)}
+              >
                 <span className={"summary-dot " + item.tone} />
                 <span>{item.label}</span>
                 <strong>{item.value}</strong>
@@ -509,44 +530,6 @@ export function Dashboard() {
             </BarChart>
           </Chart>
         </Panel>
-        <Panel
-          title="SLA compliance"
-          subtitle={m.slaEligible + " eligible resolutions in period"}
-        >
-          <div className="sla-ring">
-            <ShieldCheck size={26} />
-            <strong>
-              {m.slaRate === null ? "N/A" : number(m.slaRate, 1) + "%"}
-            </strong>
-            <span>resolved within SLA</span>
-          </div>
-          <div className="sla-stats">
-            <span>
-              <i className="green" />
-              Within SLA <b>{m.withinSla}</b>
-            </span>
-            <span>
-              <i className="red" />
-              Beyond SLA <b>{m.beyondSla}</b>
-            </span>
-            <span>
-              <i className="amber" />
-              Approaching deadline{" "}
-              <b>
-                {
-                  m.active.filter(
-                    (c) =>
-                      c.sla &&
-                      c.dueAt >= m.cutoff &&
-                      new Date(c.dueAt).getTime() -
-                        new Date(m.cutoff).getTime() <=
-                        s.settings.approachingHours * 3600000,
-                  ).length
-                }
-              </b>
-            </span>
-          </div>
-        </Panel>
       </div>
       <div className="two-col">
         <Panel
@@ -557,7 +540,12 @@ export function Dashboard() {
             {agents.slice(0, 6).map((w, i) => (
               <button
                 key={w.employee.id}
-                onClick={() => router.push("/team?employee=" + w.employee.id)}
+                disabled={!can(s, "team")}
+                onClick={() =>
+                  router.push(
+                    moduleLink("team", f, { employee: w.employee.id }),
+                  )
+                }
               >
                 <span className="rank">{i + 1}</span>
                 <Avatar name={w.employee.name} />
@@ -575,36 +563,6 @@ export function Dashboard() {
               </button>
             ))}
           </div>
-        </Panel>
-        <Panel
-          title="Case volume trend"
-          subtitle="Incoming cases over the selected period"
-        >
-          <Chart height={266}>
-            <LineChart data={chart}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} />
-              <XAxis
-                dataKey="label"
-                tickLine={false}
-                axisLine={false}
-                minTickGap={30}
-              />
-              <YAxis
-                tickLine={false}
-                axisLine={false}
-                width={30}
-                allowDecimals={false}
-              />
-              <Tooltip />
-              <Line
-                isAnimationActive={false}
-                dataKey="Incoming"
-                stroke="#2563eb"
-                strokeWidth={2.5}
-                dot={false}
-              />
-            </LineChart>
-          </Chart>
         </Panel>
         <Panel
           title="Team productivity"

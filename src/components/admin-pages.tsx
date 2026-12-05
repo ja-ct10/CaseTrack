@@ -1,5 +1,7 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
+import { Profile } from "./profile";
 import {
   Download,
   Moon,
@@ -56,8 +58,7 @@ export function UsersPage() {
   return (
     <>
       <Header
-        eyebrow="Administration / User Management"
-        title="The right access for every role"
+        title="User Management"
         description="Manage demo identities and explore how role permissions shape the workspace."
         actions={
           can(s, "users", "Create") && (
@@ -135,11 +136,6 @@ export function UsersPage() {
                 key: "department",
                 label: "Department",
                 value: (u) => departmentName(s, u.departmentId),
-              },
-              {
-                key: "availability",
-                label: "Availability",
-                render: (u) => <Badge>{u.availability}</Badge>,
               },
               {
                 key: "active",
@@ -228,6 +224,7 @@ export function UsersPage() {
           <div className="modal-actions">
             <Btn
               variant="primary"
+              disabled={!can(s, "users", "Manage")}
               onClick={() => commit({ type: "permissions.save", permissions })}
             >
               <Save size={14} />
@@ -315,37 +312,14 @@ function UserForm({
             />
           </Field>
         )}
-        <div className="form-grid">
-          <Field label="Availability">
-            <Select
-              value={v.availability}
-              onChange={(availability) =>
-                patch({
-                  availability: availability as Employee["availability"],
-                })
-              }
-              options={["Available", "Busy", "On Leave"]}
-              placeholder=""
-            />
-          </Field>
-          <Field label="Daily case capacity">
-            <input
-              type="number"
-              min={1}
-              className="input"
-              value={v.capacity}
-              onChange={(e) => patch({ capacity: Number(e.target.value) })}
-              required
-            />
-          </Field>
-        </div>
-        <Field label="Working schedule">
-          <input
-            className="input"
-            value={v.schedule}
-            onChange={(e) => patch({ schedule: e.target.value })}
-          />
-        </Field>
+        {value.name && can(s, "team") && (
+          <Link
+            className="text-link"
+            href={"/team?employee=" + value.id + "&tab=Availability"}
+          >
+            Manage availability, capacity, and schedule in Team Management
+          </Link>
+        )}
         <label className="checkbox-label">
           <input
             type="checkbox"
@@ -388,7 +362,6 @@ export function SettingsPage() {
   const [resetting, setResetting] = useState(false);
   const [policy, setPolicy] = useState<SlaPolicy | null>(null);
   const [office, setOffice] = useState<Office | null>(null);
-  const [user, setUser] = useState<Employee | null>(null);
   const [newValue, setNewValue] = useState("");
   const [deptName, setDeptName] = useState("");
   const [policyCategory, setPolicyCategory] = useState("");
@@ -397,8 +370,7 @@ export function SettingsPage() {
   return (
     <>
       <Header
-        eyebrow="Administration / Settings"
-        title="A workspace that fits your operations"
+        title="Settings"
         description="Configure the sample policies, working practices, and preferences behind CaseTrack."
       />
       <div className="settings-layout">
@@ -414,478 +386,485 @@ export function SettingsPage() {
           ))}
         </nav>
         <Panel title={section}>
-          {section === "General Settings" && (
-            <div className="form-stack">
-              <Field label="Organization / department name">
-                <input
-                  className="input"
-                  value={draft.organization}
-                  onChange={(e) => patch({ organization: e.target.value })}
-                />
-              </Field>
-              <Field label="Time zone">
-                <input
-                  className="input"
-                  value="Asia/Manila (UTC+08:00)"
-                  readOnly
-                />
-              </Field>
-              <Btn variant="primary" onClick={saveSettings}>
-                <Save size={14} />
-                Save settings
-              </Btn>
-              <div className="settings-divider" />
-              <h3>Demo data</h3>
-              <p className="muted">
-                All records are fictional and stored in this browser. Resetting
-                clears local edits, attachments, saved reports, and scenarios.
-              </p>
-              <div className="row wrap">
-                <Btn onClick={recover}>
-                  <Download size={14} />
-                  Download data backup
+          <fieldset
+            className="settings-fields"
+            disabled={
+              !can(s, "settings", "Manage") &&
+              !["Profile Settings", "Appearance", "Audit Logs"].includes(
+                section,
+              )
+            }
+          >
+            {section === "General Settings" && (
+              <div className="form-stack">
+                <Field label="Organization / department name">
+                  <input
+                    className="input"
+                    value={draft.organization}
+                    onChange={(e) => patch({ organization: e.target.value })}
+                  />
+                </Field>
+                <Field label="Time zone">
+                  <input
+                    className="input"
+                    value="Asia/Manila (UTC+08:00)"
+                    readOnly
+                  />
+                </Field>
+                <Btn variant="primary" onClick={saveSettings}>
+                  <Save size={14} />
+                  Save settings
                 </Btn>
-                <Btn variant="danger" onClick={() => setResetting(true)}>
-                  <RotateCcw size={14} />
-                  Reset Demo Data
-                </Btn>
-              </div>
-              <div className="notice-strip blue">
-                CaseTrack v1.0.0 · Local prototype · No external services
-              </div>
-            </div>
-          )}
-          {section === "Profile Settings" && (
-            <div className="form-stack">
-              <div className="row">
-                <Avatar name={currentUser(s).name} size="lg" />
-                <div>
-                  <h3>{currentUser(s).name}</h3>
-                  <p className="muted">{currentUser(s).role}</p>
+                <div className="settings-divider" />
+                <h3>Demo data</h3>
+                <p className="muted">
+                  All records are fictional and stored in this browser.
+                  Resetting clears local edits, attachments, saved reports, and
+                  scenarios.
+                </p>
+                <div className="row wrap">
+                  <Btn onClick={recover}>
+                    <Download size={14} />
+                    Download data backup
+                  </Btn>
+                  {currentUser(s).role === "Administrator" && (
+                    <Btn variant="danger" onClick={() => setResetting(true)}>
+                      <RotateCcw size={14} />
+                      Reset Demo Data
+                    </Btn>
+                  )}
+                </div>
+                <div className="notice-strip blue">
+                  CaseTrack v1.0.0 · Local prototype · No external services
                 </div>
               </div>
-              <p>{currentUser(s).email}</p>
-              <p className="muted">
-                {departmentName(s, currentUser(s).departmentId)}
-              </p>
-              <Btn onClick={() => setUser(currentUser(s))}>Edit profile</Btn>
-            </div>
-          )}
-          {section === "Departments and Partner Offices" && (
-            <div className="form-stack">
-              <h3>Internal departments</h3>
-              {s.departments.map((d) => (
-                <div className="row spread record-card" key={d.id}>
-                  <span className="row">
-                    <i
-                      className="department-dot"
-                      style={{ background: d.color }}
-                    />
-                    {d.name}
-                  </span>
-                  <span className="muted">
-                    {s.employees.filter((u) => u.departmentId === d.id).length}{" "}
-                    employees
-                  </span>
-                </div>
-              ))}
-              <div className="row">
-                <input
-                  className="input"
-                  aria-label="New department"
-                  value={deptName}
-                  onChange={(e) => setDeptName(e.target.value)}
-                  placeholder="New department name"
-                />
-                <Btn
-                  disabled={!deptName.trim()}
-                  onClick={() => {
-                    if (
-                      commit({
-                        type: "department.save",
-                        record: {
-                          id: uid("department"),
-                          name: deptName,
-                          color: "#2563eb",
-                        },
-                      }).ok
-                    )
-                      setDeptName("");
-                  }}
-                >
-                  <Plus size={14} />
-                  Add
-                </Btn>
-              </div>
-              <div className="section-actions">
-                <h3>Partner offices</h3>
-                <Btn
-                  onClick={() =>
-                    setOffice({
-                      id: uid("office"),
-                      name: "",
-                      contact: "",
-                      email: "",
-                      phone: "",
-                    })
-                  }
-                >
-                  <Plus size={14} />
-                  Add office
-                </Btn>
-              </div>
-              {s.offices.map((o) => (
-                <button
-                  key={o.id}
-                  className="record-card row spread text-left"
-                  onClick={() => setOffice(o)}
-                >
-                  <div>
-                    <strong>{o.name}</strong>
-                    <p>
-                      {o.contact} · {o.email}
-                    </p>
-                  </div>
-                  <span className="text-link">Edit</span>
-                </button>
-              ))}
-            </div>
-          )}
-          {(section === "Case Categories" || section === "Case Sources") && (
-            <div className="form-stack">
-              {(section === "Case Categories" ? s.categories : s.sources).map(
-                (value) => (
-                  <div className="record-card row spread" key={value}>
-                    <strong>{value}</strong>
-                    <Badge tone="gray">Available</Badge>
-                  </div>
-                ),
-              )}
-              <div className="row">
-                <input
-                  className="input"
-                  aria-label="New catalog value"
-                  value={newValue}
-                  onChange={(e) => setNewValue(e.target.value)}
-                  placeholder="Add a new option"
-                />
-                <Btn
-                  disabled={!newValue.trim()}
-                  onClick={() => {
-                    const key =
-                      section === "Case Categories" ? "categories" : "sources";
-                    if (
-                      commit({
-                        type: "catalog.save",
-                        key,
-                        values: [...s[key], newValue],
-                      }).ok
-                    )
-                      setNewValue("");
-                  }}
-                >
-                  <Plus size={14} />
-                  Add
-                </Btn>
-              </div>
-              <p className="muted text-xs">
-                Existing labels are retained to preserve case history.
-              </p>
-            </div>
-          )}
-          {section === "Case Priorities" && (
-            <div className="form-stack">
-              {PRIORITIES.map((p, i) => (
-                <div className="record-card row spread" key={p}>
-                  <Badge>{p}</Badge>
-                  <span className="muted">
-                    {
-                      [
-                        "Routine concern",
-                        "Normal operational priority",
-                        "Prompt attention needed",
-                        "Immediate attention required",
-                      ][i]
-                    }
-                  </span>
-                </div>
-              ))}
-              <p className="muted">
-                Priority labels stay consistent across case rules, workflows,
-                and SLA policies. Configure deadline durations under SLA
-                Policies.
-              </p>
-            </div>
-          )}
-          {section === "Case Statuses" && (
-            <>
-              <div className="status-flow">
-                {STATUSES.map((st) => (
-                  <Badge key={st}>{st}</Badge>
-                ))}
-              </div>
-              <p className="muted mt">
-                The prototype uses a fixed lifecycle to keep transitions and
-                reporting consistent. Overdue is a calculated indicator, not a
-                lifecycle status.
-              </p>
-            </>
-          )}
-          {section === "SLA Policies" && (
-            <>
-              <div className="notice-strip blue">
-                Policy changes apply to new cases. Existing cases preserve their
-                original policy and deadline. Business days use configured
-                working weekdays; public holidays are not included.
-              </div>
-              <div className="row spread mt">
-                <Select
-                  value={policyCategory}
-                  onChange={setPolicyCategory}
-                  options={s.categories}
-                  placeholder="All categories"
-                />
-                <Btn
-                  onClick={() =>
-                    setPolicy({
-                      id: uid("sla"),
-                      category: s.categories[0],
-                      priority: "Medium",
-                      days: 5,
-                      mode: "business",
-                      enabled: true,
-                    })
-                  }
-                >
-                  <Plus size={14} />
-                  New policy
-                </Btn>
-              </div>
-              <DataTable
-                data={s.policies.filter(
-                  (p) => !policyCategory || p.category === policyCategory,
-                )}
-                columns={[
-                  { key: "category", label: "Category" },
-                  {
-                    key: "priority",
-                    label: "Priority",
-                    render: (p) => <Badge>{p.priority}</Badge>,
-                  },
-                  { key: "days", label: "Days" },
-                  { key: "mode", label: "Calculation" },
-                  {
-                    key: "enabled",
-                    label: "Status",
-                    value: (p) => (p.enabled ? "Enabled" : "Disabled"),
-                    render: (p) => (
-                      <Badge tone={p.enabled ? "green" : "gray"}>
-                        {p.enabled ? "Enabled" : "Disabled"}
-                      </Badge>
-                    ),
-                  },
-                  {
-                    key: "actions",
-                    label: "",
-                    render: (p) => <Btn onClick={() => setPolicy(p)}>Edit</Btn>,
-                  },
-                ]}
-              />
-            </>
-          )}
-          {section === "Working Hours" && (
-            <div className="form-stack">
-              <fieldset>
-                <legend>Working weekdays</legend>
-                <div className="weekday-grid">
-                  {[
-                    "Sunday",
-                    "Monday",
-                    "Tuesday",
-                    "Wednesday",
-                    "Thursday",
-                    "Friday",
-                    "Saturday",
-                  ].map((day, i) => (
-                    <label className="checkbox-label" key={day}>
-                      <input
-                        type="checkbox"
-                        checked={draft.workingDays.includes(i)}
-                        onChange={(e) =>
-                          patch({
-                            workingDays: e.target.checked
-                              ? [...draft.workingDays, i]
-                              : draft.workingDays.filter((d) => d !== i),
-                          })
-                        }
+            )}
+            {section === "Profile Settings" && (
+              <Profile key={s.currentUserId} />
+            )}
+            {section === "Departments and Partner Offices" && (
+              <div className="form-stack">
+                <h3>Internal departments</h3>
+                {s.departments.map((d) => (
+                  <div className="row spread record-card" key={d.id}>
+                    <span className="row">
+                      <i
+                        className="department-dot"
+                        style={{ background: d.color }}
                       />
-                      {day}
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-              <div className="form-grid">
-                <Field label="Scheduled productive shift hours">
+                      {d.name}
+                    </span>
+                    <span className="muted">
+                      {
+                        s.employees.filter((u) => u.departmentId === d.id)
+                          .length
+                      }{" "}
+                      employees
+                    </span>
+                  </div>
+                ))}
+                <div className="row">
                   <input
                     className="input"
-                    type="number"
-                    min={1}
-                    max={24}
-                    value={draft.hours}
-                    onChange={(e) => patch({ hours: Number(e.target.value) })}
+                    aria-label="New department"
+                    value={deptName}
+                    onChange={(e) => setDeptName(e.target.value)}
+                    placeholder="New department name"
                   />
-                </Field>
-                <Field label="Productive time (%)">
-                  <input
-                    className="input"
-                    type="number"
-                    min={1}
-                    max={100}
-                    value={draft.productive}
-                    onChange={(e) =>
-                      patch({ productive: Number(e.target.value) })
-                    }
-                  />
-                </Field>
-              </div>
-              <p className="muted">
-                New business-day SLA deadlines use these working weekdays. The
-                staffing calculator keeps its explicit scenario assumptions.
-              </p>
-              <Btn variant="primary" onClick={saveSettings}>
-                Save working hours
-              </Btn>
-            </div>
-          )}
-          {section === "Workload Configuration" && (
-            <div className="form-stack">
-              <p className="muted">
-                Active cases ÷ employee daily capacity. Per-employee capacity is
-                editable in User Management.
-              </p>
-              {[
-                "Available capacity below (%)",
-                "Moderate workload through (%)",
-                "High workload through (%)",
-              ].map((label, i) => (
-                <Field label={label} key={label}>
-                  <input
-                    className="input"
-                    type="number"
-                    min={1}
-                    value={draft.thresholds[i]}
-                    onChange={(e) => {
-                      const thresholds = [
-                        ...draft.thresholds,
-                      ] as Settings["thresholds"];
-                      thresholds[i] = Number(e.target.value);
-                      patch({ thresholds });
+                  <Btn
+                    disabled={!deptName.trim()}
+                    onClick={() => {
+                      if (
+                        commit({
+                          type: "department.save",
+                          record: {
+                            id: uid("department"),
+                            name: deptName,
+                            color: "#2563eb",
+                          },
+                        }).ok
+                      )
+                        setDeptName("");
                     }}
-                  />
-                </Field>
-              ))}
-              <Field label="Deadline approaching threshold (hours)">
-                <input
-                  className="input"
-                  type="number"
-                  min={1}
-                  value={draft.approachingHours}
-                  onChange={(e) =>
-                    patch({ approachingHours: Number(e.target.value) })
-                  }
-                />
-              </Field>
-              <Btn variant="primary" onClick={saveSettings}>
-                Save workload configuration
-              </Btn>
-            </div>
-          )}
-          {section === "Notification Preferences" && (
-            <div className="form-stack">
-              {Object.entries(draft.notifications).map(([key, value]) => (
-                <label className="record-card row spread" key={key}>
-                  <span>
-                    <strong>{key}</strong>
-                    <p className="muted text-xs">
-                      Simulated in-app notifications
-                    </p>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={value}
-                    onChange={(e) =>
-                      patch({
-                        notifications: {
-                          ...draft.notifications,
-                          [key]: e.target.checked,
-                        },
+                  >
+                    <Plus size={14} />
+                    Add
+                  </Btn>
+                </div>
+                <div className="section-actions">
+                  <h3>Partner offices</h3>
+                  <Btn
+                    onClick={() =>
+                      setOffice({
+                        id: uid("office"),
+                        name: "",
+                        contact: "",
+                        email: "",
+                        phone: "",
                       })
                     }
+                  >
+                    <Plus size={14} />
+                    Add office
+                  </Btn>
+                </div>
+                {s.offices.map((o) => (
+                  <button
+                    key={o.id}
+                    className="record-card row spread text-left"
+                    onClick={() => setOffice(o)}
+                  >
+                    <div>
+                      <strong>{o.name}</strong>
+                      <p>
+                        {o.contact} · {o.email}
+                      </p>
+                    </div>
+                    <span className="text-link">Edit</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {(section === "Case Categories" || section === "Case Sources") && (
+              <div className="form-stack">
+                {(section === "Case Categories" ? s.categories : s.sources).map(
+                  (value) => (
+                    <div className="record-card row spread" key={value}>
+                      <strong>{value}</strong>
+                      <Badge tone="gray">Available</Badge>
+                    </div>
+                  ),
+                )}
+                <div className="row">
+                  <input
+                    className="input"
+                    aria-label="New catalog value"
+                    value={newValue}
+                    onChange={(e) => setNewValue(e.target.value)}
+                    placeholder="Add a new option"
                   />
-                </label>
-              ))}
-              <Btn variant="primary" onClick={saveSettings}>
-                Save preferences
-              </Btn>
-            </div>
-          )}
-          {section === "Report Configuration" && (
-            <div className="form-stack">
-              <Field label="Report footer">
-                <textarea
-                  className="input"
-                  value={draft.reportFooter}
-                  onChange={(e) => patch({ reportFooter: e.target.value })}
+                  <Btn
+                    disabled={!newValue.trim()}
+                    onClick={() => {
+                      const key =
+                        section === "Case Categories"
+                          ? "categories"
+                          : "sources";
+                      if (
+                        commit({
+                          type: "catalog.save",
+                          key,
+                          values: [...s[key], newValue],
+                        }).ok
+                      )
+                        setNewValue("");
+                    }}
+                  >
+                    <Plus size={14} />
+                    Add
+                  </Btn>
+                </div>
+                <p className="muted text-xs">
+                  Existing labels are retained to preserve case history.
+                </p>
+              </div>
+            )}
+            {section === "Case Priorities" && (
+              <div className="form-stack">
+                {PRIORITIES.map((p, i) => (
+                  <div className="record-card row spread" key={p}>
+                    <Badge>{p}</Badge>
+                    <span className="muted">
+                      {
+                        [
+                          "Routine concern",
+                          "Normal operational priority",
+                          "Prompt attention needed",
+                          "Immediate attention required",
+                        ][i]
+                      }
+                    </span>
+                  </div>
+                ))}
+                <p className="muted">
+                  Priority labels stay consistent across case rules, workflows,
+                  and SLA policies. Configure deadline durations under SLA
+                  Policies.
+                </p>
+              </div>
+            )}
+            {section === "Case Statuses" && (
+              <>
+                <div className="status-flow">
+                  {STATUSES.map((st) => (
+                    <Badge key={st}>{st}</Badge>
+                  ))}
+                </div>
+                <p className="muted mt">
+                  The prototype uses a fixed lifecycle to keep transitions and
+                  reporting consistent. Overdue is a calculated indicator, not a
+                  lifecycle status.
+                </p>
+              </>
+            )}
+            {section === "SLA Policies" && (
+              <>
+                <div className="notice-strip blue">
+                  Policy changes apply to new cases. Existing cases preserve
+                  their original policy and deadline. Business days use
+                  configured working weekdays; public holidays are not included.
+                </div>
+                <div className="row spread mt">
+                  <Select
+                    value={policyCategory}
+                    onChange={setPolicyCategory}
+                    options={s.categories}
+                    placeholder="All categories"
+                  />
+                  <Btn
+                    onClick={() =>
+                      setPolicy({
+                        id: uid("sla"),
+                        category: s.categories[0],
+                        priority: "Medium",
+                        days: 5,
+                        mode: "business",
+                        enabled: true,
+                      })
+                    }
+                  >
+                    <Plus size={14} />
+                    New policy
+                  </Btn>
+                </div>
+                <DataTable
+                  data={s.policies.filter(
+                    (p) => !policyCategory || p.category === policyCategory,
+                  )}
+                  columns={[
+                    { key: "category", label: "Category" },
+                    {
+                      key: "priority",
+                      label: "Priority",
+                      render: (p) => <Badge>{p.priority}</Badge>,
+                    },
+                    { key: "days", label: "Days" },
+                    { key: "mode", label: "Calculation" },
+                    {
+                      key: "enabled",
+                      label: "Status",
+                      value: (p) => (p.enabled ? "Enabled" : "Disabled"),
+                      render: (p) => (
+                        <Badge tone={p.enabled ? "green" : "gray"}>
+                          {p.enabled ? "Enabled" : "Disabled"}
+                        </Badge>
+                      ),
+                    },
+                    {
+                      key: "actions",
+                      label: "",
+                      render: (p) => (
+                        <Btn onClick={() => setPolicy(p)}>Edit</Btn>
+                      ),
+                    },
+                  ]}
                 />
-              </Field>
-              <p className="muted">
-                Exports support CSV, Excel, and browser print-to-PDF. Configure
-                daily, weekly, and monthly schedules in Reports.
-              </p>
-              <Btn variant="primary" onClick={saveSettings}>
-                Save report configuration
-              </Btn>
-            </div>
-          )}
-          {section === "Appearance" && (
-            <div className="appearance-options">
-              <button
-                className={s.theme === "light" ? "selected" : ""}
-                onClick={() => commit({ type: "theme", theme: "light" })}
-              >
-                <Sun size={28} />
-                <strong>Light</strong>
-                <span>Clear, familiar, and focused</span>
-              </button>
-              <button
-                className={s.theme === "dark" ? "selected" : ""}
-                onClick={() => commit({ type: "theme", theme: "dark" })}
-              >
-                <Moon size={28} />
-                <strong>Dark</strong>
-                <span>Comfortable in low light</span>
-              </button>
-            </div>
-          )}
-          {section === "Audit Logs" && (
-            <DataTable
-              data={s.audit}
-              columns={[
-                {
-                  key: "at",
-                  label: "Date / time",
-                  render: (a) => dateTime(a.at),
-                },
-                {
-                  key: "by",
-                  label: "Employee",
-                  value: (a) => employeeName(s, a.by),
-                },
-                { key: "text", label: "Activity" },
-              ]}
-              searchPlaceholder="Search audit history…"
-            />
-          )}
+              </>
+            )}
+            {section === "Working Hours" && (
+              <div className="form-stack">
+                <fieldset>
+                  <legend>Working weekdays</legend>
+                  <div className="weekday-grid">
+                    {[
+                      "Sunday",
+                      "Monday",
+                      "Tuesday",
+                      "Wednesday",
+                      "Thursday",
+                      "Friday",
+                      "Saturday",
+                    ].map((day, i) => (
+                      <label className="checkbox-label" key={day}>
+                        <input
+                          type="checkbox"
+                          checked={draft.workingDays.includes(i)}
+                          onChange={(e) =>
+                            patch({
+                              workingDays: e.target.checked
+                                ? [...draft.workingDays, i]
+                                : draft.workingDays.filter((d) => d !== i),
+                            })
+                          }
+                        />
+                        {day}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+                <div className="form-grid">
+                  <Field label="Scheduled productive shift hours">
+                    <input
+                      className="input"
+                      type="number"
+                      min={1}
+                      max={24}
+                      value={draft.hours}
+                      onChange={(e) => patch({ hours: Number(e.target.value) })}
+                    />
+                  </Field>
+                  <Field label="Productive time (%)">
+                    <input
+                      className="input"
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={draft.productive}
+                      onChange={(e) =>
+                        patch({ productive: Number(e.target.value) })
+                      }
+                    />
+                  </Field>
+                </div>
+                <p className="muted">
+                  New business-day SLA deadlines use these working weekdays. The
+                  staffing calculator keeps its explicit scenario assumptions.
+                </p>
+                <Btn variant="primary" onClick={saveSettings}>
+                  Save working hours
+                </Btn>
+              </div>
+            )}
+            {section === "Workload Configuration" && (
+              <div className="form-stack">
+                <p className="muted">
+                  Active cases ÷ employee daily capacity. Per-employee capacity
+                  is editable in User Management.
+                </p>
+                {[
+                  "Available capacity below (%)",
+                  "Moderate workload through (%)",
+                  "High workload through (%)",
+                ].map((label, i) => (
+                  <Field label={label} key={label}>
+                    <input
+                      className="input"
+                      type="number"
+                      min={1}
+                      value={draft.thresholds[i]}
+                      onChange={(e) => {
+                        const thresholds = [
+                          ...draft.thresholds,
+                        ] as Settings["thresholds"];
+                        thresholds[i] = Number(e.target.value);
+                        patch({ thresholds });
+                      }}
+                    />
+                  </Field>
+                ))}
+                <Field label="Deadline approaching threshold (hours)">
+                  <input
+                    className="input"
+                    type="number"
+                    min={1}
+                    value={draft.approachingHours}
+                    onChange={(e) =>
+                      patch({ approachingHours: Number(e.target.value) })
+                    }
+                  />
+                </Field>
+                <Btn variant="primary" onClick={saveSettings}>
+                  Save workload configuration
+                </Btn>
+              </div>
+            )}
+            {section === "Notification Preferences" && (
+              <div className="form-stack">
+                {Object.entries(draft.notifications).map(([key, value]) => (
+                  <label className="record-card row spread" key={key}>
+                    <span>
+                      <strong>{key}</strong>
+                      <p className="muted text-xs">
+                        Simulated in-app notifications
+                      </p>
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={value}
+                      onChange={(e) =>
+                        patch({
+                          notifications: {
+                            ...draft.notifications,
+                            [key]: e.target.checked,
+                          },
+                        })
+                      }
+                    />
+                  </label>
+                ))}
+                <Btn variant="primary" onClick={saveSettings}>
+                  Save preferences
+                </Btn>
+              </div>
+            )}
+            {section === "Report Configuration" && (
+              <div className="form-stack">
+                <Field label="Report footer">
+                  <textarea
+                    className="input"
+                    value={draft.reportFooter}
+                    onChange={(e) => patch({ reportFooter: e.target.value })}
+                  />
+                </Field>
+                <p className="muted">
+                  Exports support CSV, Excel, and browser print-to-PDF.
+                  Configure daily, weekly, and monthly schedules in Reports.
+                </p>
+                <Btn variant="primary" onClick={saveSettings}>
+                  Save report configuration
+                </Btn>
+              </div>
+            )}
+            {section === "Appearance" && (
+              <div className="appearance-options">
+                <button
+                  className={s.theme === "light" ? "selected" : ""}
+                  onClick={() => commit({ type: "theme", theme: "light" })}
+                >
+                  <Sun size={28} />
+                  <strong>Light</strong>
+                  <span>Clear, familiar, and focused</span>
+                </button>
+                <button
+                  className={s.theme === "dark" ? "selected" : ""}
+                  onClick={() => commit({ type: "theme", theme: "dark" })}
+                >
+                  <Moon size={28} />
+                  <strong>Dark</strong>
+                  <span>Comfortable in low light</span>
+                </button>
+              </div>
+            )}
+            {section === "Audit Logs" && (
+              <DataTable
+                data={s.audit}
+                columns={[
+                  {
+                    key: "at",
+                    label: "Date / time",
+                    render: (a) => dateTime(a.at),
+                  },
+                  {
+                    key: "by",
+                    label: "Employee",
+                    value: (a) => employeeName(s, a.by),
+                  },
+                  { key: "text", label: "Activity" },
+                ]}
+                searchPlaceholder="Search audit history…"
+              />
+            )}
+          </fieldset>
         </Panel>
       </div>
       <Confirm
@@ -898,7 +877,6 @@ export function SettingsPage() {
       />
       {policy && <PolicyForm value={policy} onClose={() => setPolicy(null)} />}
       {office && <OfficeForm value={office} onClose={() => setOffice(null)} />}
-      {user && <UserForm value={user} onClose={() => setUser(null)} />}
     </>
   );
 }

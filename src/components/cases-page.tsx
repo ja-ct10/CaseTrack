@@ -22,18 +22,10 @@ import {
   currentUser,
   departmentName,
   employeeName,
-  filterCases,
+  selectCaseBucket,
   isActive,
-  visibleCases,
 } from "@/lib/selectors";
-import {
-  dateLabel,
-  daysOld,
-  endOfDay,
-  inRange,
-  iso,
-  localDay,
-} from "@/lib/dates";
+import { dateLabel, daysOld, iso } from "@/lib/dates";
 import {
   PRIORITIES,
   STATUSES,
@@ -55,19 +47,22 @@ import {
   Select,
   type Col,
 } from "./shared";
+import { readFilters } from "@/lib/navigation";
 import { CaseForm } from "./case-tools";
 export function CasesPage() {
   const { state: s, now, commit, openCase, refresh } = useData();
   const params = useSearchParams();
   const router = useRouter();
+  const initial = readFilters(params);
+  const exportRowsRef = useRef<(() => CaseRecord[]) | null>(null);
   const [create, setCreate] = useState(false);
   const [view, setView] = useState("Table");
   const [advanced, setAdvanced] = useState(false);
   const [dept, setDept] = useState(params.get("department") || "");
   const [agent, setAgent] = useState(params.get("agent") || "");
-  const [status, setStatus] = useState("");
-  const [priority, setPriority] = useState("");
-  const [category, setCategory] = useState("");
+  const [status, setStatus] = useState(initial.status || "");
+  const [priority, setPriority] = useState(initial.priority || "");
+  const [category, setCategory] = useState(initial.category || "");
   const [bucket, setBucket] = useState(params.get("bucket") || "");
   const [selected, setSelected] = useState<string[]>([]);
   const [bulkStatus, setBulkStatus] = useState("");
@@ -80,44 +75,23 @@ export function CasesPage() {
   const [preview, setPreview] = useState<
     { row: number; input: CaseInput; error: string }[] | null
   >(null);
-  const from = params.get("from") || "";
-  const to = params.get("to") || "";
+  const from = initial.from;
+  const to = initial.to;
   const snapshot = !!from && !!to;
   const cutoff = snapshot
-    ? iso(Math.min(now, new Date(endOfDay(to)).getTime()))
+    ? iso(Math.min(now, Date.parse(to + "T23:59:59.999+08:00")))
     : iso(now);
-  const filtered = filterCases(
-    s,
-    {
-      departmentId: dept,
-      agentId: agent,
-      status,
-      priority,
-      category,
-      ...(snapshot ? { from, to } : {}),
-    },
-    snapshot,
-    now,
-  ).filter((c) => {
-    if (bucket === "incoming")
-      return inRange(c.receivedAt, from || localDay(now), to || localDay(now));
-    if (bucket === "resolved" || bucket === "sla")
-      return (
-        (bucket !== "sla" || !!c.sla) &&
-        s.events.some(
-          (e) =>
-            e.caseId === c.id &&
-            e.kind === "resolved" &&
-            (!snapshot || inRange(e.at, from, to)),
-        )
-      );
-    if (bucket === "cohort")
-      return inRange(c.receivedAt, from, to) && !isActive(c.status);
-    if (bucket === "active") return isActive(c.status);
-    if (bucket === "overdue") return isActive(c.status) && c.dueAt < cutoff;
-    if (bucket === "unassigned") return isActive(c.status) && !c.agentId;
-    return true;
-  });
+  const scope = {
+    from,
+    to,
+    departmentId: dept,
+    agentId: agent,
+    status,
+    priority,
+    category,
+  };
+  const filtered = selectCaseBucket(s, scope, bucket, now);
+  const overview = (b: string) => selectCaseBucket(s, scope, b, now).length;
   const columns: Col<CaseRecord>[] = [
     {
       key: "id",
@@ -303,8 +277,7 @@ export function CasesPage() {
   return (
     <>
       <Header
-        eyebrow="Workspace / Cases"
-        title="Case management"
+        title="Cases"
         description="One place for every customer concern, owner, and next step."
         actions={
           <>
@@ -314,7 +287,23 @@ export function CasesPage() {
             {can(s, "cases", "Export") && (
               <Btn
                 onClick={() =>
-                  exportCSV("casetrack-cases", caseRows(s, filtered))
+                  exportCSV(
+                    "casetrack-cases",
+                    caseRows(
+                      s,
+                      view === "Table"
+                        ? exportRowsRef.current?.() || filtered
+                        : filtered.filter((c) =>
+                            [c.id, c.subject, c.firstName, c.lastName]
+                              .join(" ")
+                              .toLowerCase()
+                              .includes(kanbanSearch.toLowerCase()),
+                          ),
+                      snapshot
+                        ? Math.min(now, Date.parse(to + "T23:59:59.999+08:00"))
+                        : now,
+                    ),
+                  )
                 }
               >
                 <Download size={14} />
@@ -353,32 +342,28 @@ export function CasesPage() {
           e.target.value = "";
         }}
       />
+      {snapshot && (
+        <div className="notice-strip blue">
+          Reporting snapshot: {from} – {to}. Case details and edits use the
+          current record.
+        </div>
+      )}
       <div className="case-overview-strip">
         {[
-          ["All cases", visibleCases(s).length, ""],
-          [
-            "Active",
-            visibleCases(s).filter((c) => isActive(c.status)).length,
-            "active",
-          ],
-          [
-            "Overdue",
-            visibleCases(s).filter(
-              (c) => isActive(c.status) && c.dueAt < iso(now),
-            ).length,
-            "overdue",
-          ],
-          [
-            "Unassigned",
-            visibleCases(s).filter((c) => !c.agentId && isActive(c.status))
-              .length,
-            "unassigned",
-          ],
+          ["All cases", overview(""), ""],
+          ["Active", overview("active"), "active"],
+          ["Overdue", overview("overdue"), "overdue"],
+          ["Unassigned", overview("unassigned"), "unassigned"],
         ].map(([label, value, b]) => (
           <button
             key={String(label)}
             className={bucket === b ? "active" : ""}
-            onClick={() => setBucket(String(b))}
+            onClick={() => {
+              setBucket(String(b));
+              setSelected([]);
+              setKanbanSearch("");
+              setTableVersion((version) => version + 1);
+            }}
           >
             {label}
             <strong>{value}</strong>
@@ -517,6 +502,7 @@ export function CasesPage() {
         )}
         {view === "Table" ? (
           <DataTable
+            exportRowsRef={exportRowsRef}
             key={tableVersion}
             data={filtered}
             columns={columns}

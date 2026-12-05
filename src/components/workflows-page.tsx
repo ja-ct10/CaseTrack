@@ -1,5 +1,8 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { moduleLink } from "@/lib/navigation";
 import {
   ArrowDown,
   Check,
@@ -19,6 +22,7 @@ import { dateTime, datetimeInput, fromInput, iso } from "@/lib/dates";
 import {
   ACTION_TYPES,
   PRIORITIES,
+  REPORT_TYPES,
   STATUSES,
   TRIGGERS,
   type Workflow,
@@ -39,7 +43,8 @@ import {
 } from "./shared";
 export function WorkflowsPage() {
   const { state: s, commit, openCase } = useData();
-  const [tab, setTab] = useState("Workflows");
+  const params = useSearchParams();
+  const [tab, setTab] = useState(params.get("tab") || "Workflows");
   const [editing, setEditing] = useState<Workflow | null>(null);
   const [deleting, setDeleting] = useState("");
   const [testing, setTesting] = useState("");
@@ -106,16 +111,6 @@ export function WorkflowsPage() {
           <div className="row">
             <Btn
               variant="ghost"
-              onClick={() => {
-                setTesting(w.id);
-                setTestBefore("");
-              }}
-            >
-              <Play size={13} />
-              Test
-            </Btn>
-            <Btn
-              variant="ghost"
               onClick={() => setEditing(structuredClone(w))}
               aria-label={"Edit " + w.name}
             >
@@ -134,6 +129,7 @@ export function WorkflowsPage() {
                   },
                 })
               }
+              disabled={!can(s, "workflows", "Create")}
               aria-label={"Duplicate " + w.name}
             >
               <Copy size={14} />
@@ -152,6 +148,7 @@ export function WorkflowsPage() {
             <Btn
               variant="ghost"
               onClick={() => setDeleting(w.id)}
+              disabled={!can(s, "workflows", "Delete")}
               aria-label={"Delete " + w.name}
             >
               <Trash2 size={14} />
@@ -170,11 +167,10 @@ export function WorkflowsPage() {
   return (
     <>
       <Header
-        eyebrow="Automation & Insights / Workflows"
-        title="Less chasing. More progress."
+        title="Workflows"
         description="Connect case events to consistent actions with transparent, testable rules."
         actions={
-          editable && (
+          can(s, "workflows", "Create") && (
             <Btn
               variant="primary"
               onClick={() =>
@@ -229,24 +225,54 @@ export function WorkflowsPage() {
         />
       </div>
       <Tabs
-        items={["Workflows", "Execution Logs"]}
+        items={[
+          "Workflows",
+          "Execution Logs",
+          ...(editable ? ["Testing & Simulation"] : []),
+        ]}
         value={tab}
         onChange={setTab}
       />
-      {tab === "Workflows" ? (
+      {tab !== "Execution Logs" ? (
         <>
           <Panel className="table-panel">
             <DataTable
               data={s.workflows}
-              columns={columns}
-              onRow={(w) => editable && setEditing(structuredClone(w))}
+              columns={
+                tab === "Testing & Simulation"
+                  ? columns
+                      .filter((column) =>
+                        ["name", "trigger", "active"].includes(column.key),
+                      )
+                      .concat({
+                        key: "actions",
+                        label: "Test",
+                        render: (w) => (
+                          <Btn
+                            onClick={() => {
+                              setTesting(w.id);
+                              setTestBefore("");
+                            }}
+                          >
+                            Test
+                          </Btn>
+                        ),
+                      })
+                  : columns
+              }
+              onRow={(w) =>
+                editable &&
+                (tab === "Testing & Simulation"
+                  ? setTesting(w.id)
+                  : setEditing(structuredClone(w)))
+              }
               searchPlaceholder="Search workflows and triggers…"
             />
           </Panel>
-          {editable && (
+          {editable && tab === "Testing & Simulation" && (
             <Panel
               title="Simulate time-based workflows"
-              subtitle="Choose a Manila timestamp and run due deadline, follow-up, and report rules once per occurrence"
+              subtitle="Changes fictional local records. No processing runs while the browser is closed."
             >
               <div className="row wrap">
                 <input
@@ -508,6 +534,54 @@ function WorkflowBuilder({
               ]}
               placeholder="Agent"
             />
+          ) : a.type === "Generate operational report" &&
+            w.trigger === "Scheduled time reached" ? (
+            <>
+              <Select
+                label="Report schedule"
+                value={a.reportScheduleId || ""}
+                options={s.schedules.map((r) => ({
+                  value: r.id,
+                  label: r.name,
+                }))}
+                placeholder="Choose a report schedule"
+                onChange={(id) =>
+                  patch({
+                    [branch]: w[branch].map((item, i) =>
+                      i === index
+                        ? {
+                            ...item,
+                            reportScheduleId: id,
+                            value:
+                              s.schedules.find((r) => r.id === id)?.type || "",
+                          }
+                        : item,
+                    ),
+                  })
+                }
+              />
+              <Link
+                className="text-link"
+                href={moduleLink(
+                  "reports",
+                  {},
+                  {
+                    tab: "Report Schedules",
+                    schedule: a.reportScheduleId || "",
+                  },
+                )}
+              >
+                Configure timing and format in Reports
+              </Link>
+            </>
+          ) : a.type === "Generate operational report" ? (
+            <Select
+              label="Report type"
+              value={a.value}
+              options={REPORT_TYPES}
+              placeholder="Choose a report type"
+              onChange={(v) => updateAction(branch, index, v)}
+            />
           ) : (
             <input
               className="input"
@@ -586,45 +660,48 @@ function WorkflowBuilder({
               options={TRIGGERS}
               placeholder=""
             />
-            {w.trigger === "Scheduled time reached" && (
-              <Field label="Weekly schedule (Manila)">
-                <div className="row">
-                  <Select
-                    value={w.schedule.split(" ")[0] || "Monday"}
-                    onChange={(v) =>
-                      patch({
-                        schedule:
-                          v + " " + (w.schedule.split(" ")[1] || "08:00"),
-                      })
-                    }
-                    options={[
-                      "Monday",
-                      "Tuesday",
-                      "Wednesday",
-                      "Thursday",
-                      "Friday",
-                      "Saturday",
-                      "Sunday",
-                    ]}
-                    placeholder=""
-                  />
-                  <input
-                    className="input"
-                    aria-label="Workflow time"
-                    type="time"
-                    value={w.schedule.split(" ")[1] || "08:00"}
-                    onChange={(e) =>
-                      patch({
-                        schedule:
-                          (w.schedule.split(" ")[0] || "Monday") +
-                          " " +
-                          e.target.value,
-                      })
-                    }
-                  />
-                </div>
-              </Field>
-            )}
+            {w.trigger === "Scheduled time reached" &&
+              ![...w.yes, ...w.no].some(
+                (a) => a.type === "Generate operational report",
+              ) && (
+                <Field label="Weekly schedule (Manila)">
+                  <div className="row">
+                    <Select
+                      value={w.schedule.split(" ")[0] || "Monday"}
+                      onChange={(v) =>
+                        patch({
+                          schedule:
+                            v + " " + (w.schedule.split(" ")[1] || "08:00"),
+                        })
+                      }
+                      options={[
+                        "Monday",
+                        "Tuesday",
+                        "Wednesday",
+                        "Thursday",
+                        "Friday",
+                        "Saturday",
+                        "Sunday",
+                      ]}
+                      placeholder=""
+                    />
+                    <input
+                      className="input"
+                      aria-label="Workflow time"
+                      type="time"
+                      value={w.schedule.split(" ")[1] || "08:00"}
+                      onChange={(e) =>
+                        patch({
+                          schedule:
+                            (w.schedule.split(" ")[0] || "Monday") +
+                            " " +
+                            e.target.value,
+                        })
+                      }
+                    />
+                  </div>
+                </Field>
+              )}
           </div>
           <ArrowDown className="connector" size={22} />
           <div className="workflow-node condition-node">

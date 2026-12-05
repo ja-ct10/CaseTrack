@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   AlarmClock,
@@ -16,26 +16,21 @@ import {
   UsersRound,
 } from "lucide-react";
 import { useData } from "@/lib/store";
-import { uid } from "@/lib/engine";
 import {
   can,
   currentUser,
   departmentName,
   employeeName,
-  isActive,
   visibleCases,
+  visibleEndorsements,
+  actionQueue,
+  queueMatches,
+  type ActionQueueRow,
 } from "@/lib/selectors";
-import {
-  DAY,
-  addDays,
-  dateLabel,
-  dateTime,
-  iso,
-  localDay,
-  timeLeft,
-} from "@/lib/dates";
+import { DAY, dateLabel, dateTime, iso, timeLeft } from "@/lib/dates";
 import { exportCSV } from "@/lib/export";
 import type { ActionItem, Endorsement } from "@/lib/types";
+import { readFilters } from "@/lib/navigation";
 import { ActionForm, EndorsementForm } from "./case-tools";
 import {
   Avatar,
@@ -49,142 +44,73 @@ import {
   Tabs,
   type Col,
 } from "./shared";
-interface ActionRow {
-  id: string;
-  caseId: string;
-  title: string;
-  agentId: string;
-  departmentId: string;
-  priority: string;
-  dueAt: string;
-  status: string;
-  type: string;
-  record?: ActionItem;
-}
+type ActionRow = ActionQueueRow;
 export function ActionsPage() {
   const { state: s, now, commit, openCase } = useData();
   const params = useSearchParams();
   const [tab, setTab] = useState(params.get("tab") || "All Actions");
   const [editing, setEditing] = useState<ActionItem | boolean>(false);
-  const [dept, setDept] = useState("");
+  const [dept, setDept] = useState(params.get("department") || "");
+  const [agent, setAgent] = useState(params.get("agent") || "");
   const user = currentUser(s);
-  const cases = visibleCases(s).filter((c) => !dept || c.departmentId === dept);
-  const ids = new Set(cases.map((c) => c.id));
-  const active = cases.filter((c) => isActive(c.status));
-  const actions = s.actions.filter((a) => ids.has(a.caseId));
-  const pending = actions.filter((a) => a.status === "Pending");
-  const endorsements = s.endorsements.filter(
-    (e) => ids.has(e.caseId) && !["Responded", "Completed"].includes(e.status),
+  const queue = actionQueue(s, { departmentId: dept, agentId: agent }, now);
+  const matches = (row: ActionRow, bucket: string) =>
+    queueMatches(row, bucket, now, s.settings.approachingHours);
+  const rows = queue.filter(
+    (row) =>
+      matches(row, tab) && (tab !== "My Actions" || row.agentId === user.id),
   );
-  const virtual: ActionRow[] = active
-    .filter((c) => !c.agentId || new Date(c.dueAt).getTime() < now + 3 * DAY)
-    .map((c) => ({
-      id: "case-" + c.id,
-      caseId: c.id,
-      title: !c.agentId
-        ? "Assign an owner to this case"
-        : c.dueAt < iso(now)
-          ? "Resolve or escalate overdue case"
-          : "Review case before resolution deadline",
-      agentId: c.agentId,
-      departmentId: c.departmentId,
-      priority: c.priority,
-      dueAt: c.dueAt,
-      status: "Pending",
-      type: !c.agentId ? "Unassigned" : "Case deadline",
-    }));
-  const rows: ActionRow[] = [
-    ...actions.map((a) => ({ ...a, record: a })),
-    ...virtual,
-    ...endorsements.map((e) => {
-      const c = cases.find((c) => c.id === e.caseId)!;
-      return {
-        id: e.id,
-        caseId: e.caseId,
-        title:
-          "Await response: " + s.offices.find((o) => o.id === e.officeId)?.name,
-        agentId: c.agentId,
-        departmentId: c.departmentId,
-        priority: c.priority,
-        dueAt: e.dueAt,
-        status: "Pending",
-        type: "Endorsement",
-      };
-    }),
-  ]
-    .filter((a) =>
-      tab === "Completed" ? a.status === "Completed" : a.status !== "Completed",
-    )
-    .filter((a) =>
-      tab === "My Actions"
-        ? a.agentId === user.id
-        : tab === "Overdue"
-          ? a.dueAt < iso(now)
-          : tab === "Due Today"
-            ? localDay(a.dueAt) === localDay(now)
-            : tab === "Upcoming"
-              ? a.dueAt > iso(now) &&
-                new Date(a.dueAt).getTime() < now + 7 * DAY
-              : tab === "Follow-ups"
-                ? a.type === "Follow-up"
-                : tab === "Escalations"
-                  ? a.type === "Escalation"
-                  : true,
-    )
-    .sort((a, b) => a.dueAt.localeCompare(b.dueAt));
   const summaries = [
     {
       label: "Overdue Cases",
-      value: active.filter((c) => c.dueAt < iso(now)).length,
+      tab: "Overdue Cases",
       icon: TriangleAlert,
       tone: "red",
-      tab: "Overdue",
     },
     {
-      label: "Due Today",
-      value: active.filter((c) => localDay(c.dueAt) === localDay(now)).length,
+      label: "Cases Due Today",
+      tab: "Cases Due Today",
       icon: CalendarClock,
       tone: "amber",
-      tab: "Due Today",
     },
     {
-      label: "Upcoming Deadlines",
-      value: active.filter(
-        (c) =>
-          c.dueAt > iso(now) && new Date(c.dueAt).getTime() < now + 7 * DAY,
-      ).length,
+      label: "Upcoming Case Deadlines",
+      tab: "Upcoming Case Deadlines",
       icon: AlarmClock,
       tone: "blue",
-      tab: "Upcoming",
     },
     {
       label: "Pending Follow-ups",
-      value: pending.filter((a) => a.type === "Follow-up").length,
+      tab: "Follow-ups",
       icon: BellRing,
       tone: "purple",
-      tab: "Follow-ups",
     },
     {
       label: "Pending Endorsements",
-      value: endorsements.length,
+      tab: "Endorsements",
       icon: Send,
       tone: "blue",
-      tab: "All Actions",
     },
     {
       label: "Unassigned Cases",
-      value: active.filter((c) => !c.agentId).length,
+      tab: "Unassigned",
       icon: UsersRound,
       tone: "gray",
-      tab: "All Actions",
     },
-  ];
+  ].map((item) => ({
+    ...item,
+    value: queue.filter((row) => matches(row, item.tab)).length,
+  }));
   const columns: Col<ActionRow>[] = [
     {
       key: "caseId",
       label: "Case",
       render: (a) => (
-        <button className="case-id" onClick={() => openCase(a.caseId)}>
+        <button
+          className="case-id"
+          disabled={!can(s, "cases")}
+          onClick={() => openCase(a.caseId)}
+        >
           {a.caseId}
         </button>
       ),
@@ -261,7 +187,9 @@ export function ActionsPage() {
               <>
                 <Btn
                   variant="ghost"
-                  onClick={() => commit({ type: "action.complete", id: a.id })}
+                  onClick={() =>
+                    commit({ type: "action.complete", id: a.sourceId })
+                  }
                   aria-label={"Complete " + a.title}
                 >
                   <CheckCircle2 size={16} />
@@ -276,21 +204,17 @@ export function ActionsPage() {
               variant="ghost"
               onClick={() =>
                 commit({
-                  type: "action.save",
-                  record: {
-                    id: uid("action"),
-                    caseId: a.caseId,
-                    title: "Escalation: " + a.title,
-                    type: "Escalation",
-                    agentId: a.agentId || user.id,
-                    departmentId: a.departmentId,
-                    priority: "High",
-                    dueAt: addDays(iso(), 1),
-                    status: "Pending",
-                    notes: "Escalated from the Action Center",
-                  },
+                  type: "action.escalate",
+                  source: a.source as "case" | "endorsement",
+                  sourceId: a.sourceId,
                 })
               }
+              disabled={s.actions.some(
+                (item) =>
+                  item.sourceKey === a.sourceKey &&
+                  item.type === "Escalation" &&
+                  item.status === "Pending",
+              )}
             >
               Escalate
             </Btn>
@@ -298,6 +222,7 @@ export function ActionsPage() {
           <Btn
             variant="ghost"
             onClick={() => openCase(a.caseId)}
+            disabled={!can(s, "cases")}
             aria-label={"Open case " + a.caseId}
           >
             <ArrowRight size={15} />
@@ -309,8 +234,7 @@ export function ActionsPage() {
   return (
     <>
       <Header
-        eyebrow="Workspace / Action Center"
-        title="Keep every next step in view"
+        title="Action Center"
         description="Prioritize deadlines, follow-ups, and the cases that need your attention."
         actions={
           can(s, "actions", "Create") && (
@@ -326,10 +250,20 @@ export function ActionsPage() {
           <Metric
             key={v.label}
             {...v}
-            detail="View related actions"
+            detail={
+              v.tab === "Upcoming Case Deadlines"
+                ? "Next 7 days"
+                : "View matching records"
+            }
             onClick={() => setTab(v.tab)}
           />
         ))}
+      </div>
+      <div className="notice-strip blue">
+        Current operational queue · Approaching: within{" "}
+        {s.settings.approachingHours} hours · Upcoming: next 7 days. Case and
+        endorsement reminders reference existing records; scheduled actions are
+        stored tasks.
       </div>
       <Panel className="table-panel">
         <div className="section-tabs">
@@ -340,6 +274,9 @@ export function ActionsPage() {
               "Overdue",
               "Due Today",
               "Upcoming",
+              "Approaching",
+              "Endorsements",
+              "Unassigned",
               "Follow-ups",
               "Escalations",
               "Completed",
@@ -348,22 +285,50 @@ export function ActionsPage() {
             onChange={setTab}
           />
         </div>
+        {[
+          "Overdue Cases",
+          "Cases Due Today",
+          "Upcoming Case Deadlines",
+        ].includes(tab) && (
+          <div className="notice-strip blue">
+            Viewing {tab.toLowerCase()} · {rows.length} matching records
+          </div>
+        )}
         <DataTable
+          key={tab + dept + agent}
           data={rows}
           columns={columns}
-          onRow={(a) => openCase(a.caseId)}
+          onRow={can(s, "cases") ? (a) => openCase(a.caseId) : undefined}
           searchPlaceholder="Search actions and cases…"
           toolbar={
-            <Select
-              label="Action department"
-              value={dept}
-              onChange={setDept}
-              options={s.departments.map((d) => ({
-                value: d.id,
-                label: d.name,
-              }))}
-              placeholder="All departments"
-            />
+            <>
+              <Select
+                label="Action department"
+                value={dept}
+                onChange={(value) => {
+                  setDept(value);
+                  setAgent("");
+                }}
+                options={s.departments.map((d) => ({
+                  value: d.id,
+                  label: d.name,
+                }))}
+                placeholder="All departments"
+              />
+              <Select
+                label="Action employee"
+                value={agent}
+                onChange={setAgent}
+                placeholder="All employees"
+                options={s.employees
+                  .filter(
+                    (u) =>
+                      u.role === "CCR Agent" &&
+                      (!dept || u.departmentId === dept),
+                  )
+                  .map((u) => ({ value: u.id, label: u.name }))}
+              />
+            </>
           }
         />
       </Panel>
@@ -379,19 +344,34 @@ export function ActionsPage() {
 export function EndorsementsPage() {
   const { state: s, now, openCase } = useData();
   const user = currentUser(s);
+  const params = useSearchParams();
+  const scope = readFilters(params);
+  const [bucket, setBucket] = useState(params.get("bucket") || "");
+  const exportRowsRef = useRef<(() => Endorsement[]) | null>(null);
   const [tab, setTab] = useState("Endorsements");
   const [editing, setEditing] = useState<Endorsement | boolean>(false);
   const [status, setStatus] = useState("");
   const [office, setOffice] = useState("");
-  const ids = new Set(visibleCases(s).map((c) => c.id));
-  const all = s.endorsements.filter(
-    (e) =>
-      ids.has(e.caseId) &&
-      (user.role !== "Partner Office Staff" || e.officeId === user.officeId),
+  const ids = new Set(
+    visibleCases(s)
+      .filter(
+        (c) =>
+          (!scope.departmentId || c.departmentId === scope.departmentId) &&
+          (!scope.agentId || c.agentId === scope.agentId),
+      )
+      .map((c) => c.id),
+  );
+  const all = visibleEndorsements(s).filter(
+    (e) => ids.has(e.caseId) && (!office || e.officeId === office),
   );
   const rows = all.filter(
     (e) =>
-      (!status || e.status === status) && (!office || e.officeId === office),
+      (!status || e.status === status) &&
+      (bucket === "pending"
+        ? !["Responded", "Completed"].includes(e.status)
+        : bucket === "overdue"
+          ? !["Responded", "Completed"].includes(e.status) && e.dueAt < iso(now)
+          : true),
   );
   const summaries = [
     { label: "Total Endorsements", value: all.length, tone: "blue" },
@@ -504,8 +484,7 @@ export function EndorsementsPage() {
   return (
     <>
       <Header
-        eyebrow="Operations / Endorsements"
-        title="Connected partner coordination"
+        title="Endorsements"
         description="Monitor every referral, response, and outstanding commitment."
         actions={
           <>
@@ -514,7 +493,7 @@ export function EndorsementsPage() {
                 onClick={() =>
                   exportCSV(
                     "casetrack-endorsements",
-                    rows.map((e) => ({
+                    (exportRowsRef.current?.() || rows).map((e) => ({
                       "Endorsement ID": e.id,
                       "Case ID": e.caseId,
                       Office: s.offices.find((o) => o.id === e.officeId)!.name,
@@ -541,7 +520,29 @@ export function EndorsementsPage() {
       />
       <div className="metric-grid five">
         {summaries.map((v) => (
-          <Metric key={v.label} {...v} icon={Send} />
+          <Metric
+            key={v.label}
+            {...v}
+            icon={Send}
+            detail="View matching endorsements"
+            onClick={() => {
+              setStatus(
+                v.label === "Responded"
+                  ? "Responded"
+                  : v.label === "Completed Endorsements"
+                    ? "Completed"
+                    : "",
+              );
+              setBucket(
+                v.label === "Awaiting Response"
+                  ? "pending"
+                  : v.label === "Overdue Endorsements"
+                    ? "overdue"
+                    : "",
+              );
+              setTab("Endorsements");
+            }}
+          />
         ))}
       </div>
       <Tabs
@@ -555,7 +556,10 @@ export function EndorsementsPage() {
             <Select
               label="Endorsement status"
               value={status}
-              onChange={setStatus}
+              onChange={(value) => {
+                setStatus(value);
+                setBucket("");
+              }}
               options={[
                 "Pending",
                 "Acknowledged",
@@ -580,7 +584,9 @@ export function EndorsementsPage() {
             />
           </div>
           <DataTable
+            key={bucket + status + office}
             data={rows}
+            exportRowsRef={exportRowsRef}
             columns={columns}
             onRow={(e) => openCase(e.caseId)}
             searchPlaceholder="Search endorsements, offices, cases…"

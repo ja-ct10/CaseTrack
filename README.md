@@ -22,13 +22,15 @@ The first visit creates 360 cases across seven months, 12 employee identities, f
 
 ## Demonstrate the application
 
-Start with the Administrator demo identity. Use **Explore the full case journey** in the sidebar to walk through a billing concern, assignment, investigation, endorsement, follow-up, office response, resolution, closure, dashboard updates, report generation, and forecasting. Close the case panel after reviewing it to continue the guide.
+Start with the Administrator demo identity. Create a case from Cases, then use its detail panel to manage assignment, investigation, endorsements, follow-ups, office responses, resolution, and closure. Review linked actions in Action Center, generate reports in Reports & Analytics, and explore staffing in Forecasting & Capacity.
 
 The profile menu switches between all five roles. The profile dialog can switch to any active employee, including individual agents. Cases and endorsements remain scoped to the selected agent or partner office. These checks demonstrate UI behavior; they are not production authorization.
 
 All 11 navigation modules are functional. Cases support table and Kanban views, advanced filters, sorting, columns, pagination, validated creation/editing, bulk updates, a six-tab case panel, notes, files, resolution, and reopening. Other modules use the same case state and activity history.
 
-**Reset Demo Data** is available in Settings and the Administrator profile menu. It requires confirmation and replaces all local edits, reports, attachments, scenarios, and settings. A JSON backup can be downloaded before resetting.
+**Reset Demo Data** is available only in Administrator Settings. It requires confirmation and replaces all local edits, reports, attachments, scenarios, and settings. A JSON backup can be downloaded before resetting. Unreadable storage also offers confirmed recovery.
+
+The header's **Your profile** and Settings reuse the same self-profile editor. Every role may update its own name and email without account-management access. User Management owns account roles, activation, departments, and office assignments; Team Management owns availability, capacity, and operational schedules.
 
 ## Calculations and persistence
 
@@ -39,7 +41,10 @@ All 11 navigation modules are functional. Cases support table and Kanban views, 
 - SLA compliance excludes cases with no applicable policy. Policies are snapshotted on case creation. Calendar and configured business weekdays are supported; holidays are not integrated.
 - Workload is active assigned cases divided by configured daily case capacity. It represents current case load, not a timesheet.
 - Forecasting uses a trailing daily moving average, including zero-volume days. Historical rolling MAE measures error when sufficient history exists. This is not AI or machine learning.
-- Staffing follows the brief's productive-minute, backlog-clearance, utilization, and rounded-up headcount formulas. The default example yields 14.4 cases per employee, 72 team capacity, 11 required employees, and a shortage of six.
+- Staffing follows the brief's productive-minute, backlog-clearance, utilization, and rounded-up headcount formulas. The included example yields 14.4 cases per employee, 72 team capacity, 11 required employees, and a shortage of six.
+- Staffing scenarios initialize from the current forecast, backlog, configured working time, and available active agents. **Restore example** loads the original example above. Editing or saving a scenario never changes employee records; configured daily employee capacity is shown separately.
+- Dashboard reporting and case drill-downs share historical populations and retain date, department, and employee filters. The compact Action Center always shows current obligations, independently of historical reporting dates. Management drill-downs open authorized Reports views.
+- Action Center distinguishes derived case/endorsement reminders from stored scheduled actions. Case-count cards select only case reminders. Approaching deadlines use the configured hour threshold; Upcoming covers the complete next seven days. The sidebar badge counts distinct current overdue cases.
 
 The versioned `casetrack.demo.v1` local-storage key contains the shared dataset, identity, preferences, reports, and settings. Browser storage failure is surfaced without discarding in-memory changes. Invalid saved data offers backup and reset recovery. Use a consistent local host/port: `localhost` and `127.0.0.1` have separate browser storage.
 
@@ -51,7 +56,9 @@ Cases, forecasts, staffing results, and reports support CSV export. Reports addi
 
 Attachments support PNG, JPEG, GIF, WebP, PDF, and plain text. The browser-only cap is 512 KiB per file and 2 MiB total. Contents persist locally; images and PDFs can be previewed.
 
-Active event workflows change sample records when their triggering case command succeeds. **Run Test** changes the selected fictional record and records success, failure, or skip details. **Run due workflows** accepts a Manila timestamp and simulates deadline rules, follow-ups, weekly workflows, and daily/weekly/monthly report schedules once per occurrence. No work runs while the browser is closed. Notifications are in-app only; no emails are sent.
+Active event workflows change sample records when their triggering case command succeeds. The separate **Testing & Simulation** tab contains **Run Test**, which changes the selected fictional record, and **Run due workflows**, which accepts a Manila timestamp. Due runs simulate deadline rules, each pending follow-up, weekly workflows, and daily/weekly/monthly report schedules once per occurrence. Reports owns report timing and formats; scheduled workflow report actions reference those schedules and share occurrence deduplication. Older scheduled-report rules are linked to matching schedules or preserved as new schedule references without resetting storage. Scheduled reports cover the preceding completed calendar period. No work runs while the browser is closed. Notifications are in-app only; no emails are sent.
+
+In Reports, **Save report snapshot** preserves a frozen history record; **Export preview** downloads the configured preview without adding history. Module quick exports include all searched and filtered records across pages. Scoped roles cannot open legacy report snapshots whose source scope cannot be verified; those snapshots remain stored for authorized broader roles.
 
 ## Validation
 
@@ -64,7 +71,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Domain tests cover seed requirements, historical states, dates, lifecycle rules, linked-case effects, permissions, simulation deduplication, forecasting, and staffing. Browser acceptance tests cover module navigation, laptop/mobile containment, themes, case creation, notes, attachments, persistence, CSV export, the guided billing journey, staffing inputs, and role restrictions. Browser screenshots are written to `artifacts/`; Playwright failures retain traces in `test-results/`.
+Domain tests cover seed requirements, historical states, dates, lifecycle rules, linked-case effects, permissions, simulation deduplication, forecasting, and staffing. Browser acceptance tests cover module navigation, responsive layouts, themes, circular profile avatars, case creation, notes, attachments, persistence, CSV export, the case lifecycle through endorsement and reporting, staffing inputs, and role restrictions. Browser screenshots are written to `artifacts/`; Playwright failures retain traces in `test-results/`.
 
 ## Structure
 

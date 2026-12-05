@@ -595,6 +595,7 @@ export function EndorsementForm({
 }
 export function CaseDetails() {
   const { state: s, selectedCase } = useData();
+  if (!can(s, "cases")) return null;
   const record = visibleCases(s).find((c) => c.id === selectedCase);
   if (!record) return null;
   return <CaseDetailsContent key={record.id} record={record} />;
@@ -682,7 +683,7 @@ function CaseDetailsContent({ record: c }: { record: CaseRecord }) {
               : [
                   "Overview",
                   "Activity",
-                  "Action Items",
+                  ...(can(s, "actions") ? ["Action Items"] : []),
                   "Endorsements",
                   "Files",
                   "Resolution",

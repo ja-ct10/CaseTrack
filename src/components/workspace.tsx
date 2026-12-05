@@ -1,9 +1,8 @@
 "use client";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import {
-  Activity,
   ArrowRight,
   Bell,
   BookOpen,
@@ -14,7 +13,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  CircleHelp,
   FileBarChart,
   FolderKanban,
   GitBranch,
@@ -22,14 +20,12 @@ import {
   LockKeyhole,
   Menu,
   Moon,
-  Play,
   Search,
   Send,
   Settings2,
   ShieldCheck,
   Sun,
   UsersRound,
-  X,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -40,9 +36,14 @@ import {
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 import { useApp, useData } from "@/lib/store";
-import { uid } from "@/lib/engine";
-import { can, currentUser, visibleCases } from "@/lib/selectors";
-import { addDays, dateTime, iso, periodRange } from "@/lib/dates";
+import {
+  can,
+  currentUser,
+  visibleCases,
+  actionQueue,
+  queueMatches,
+} from "@/lib/selectors";
+import { dateTime } from "@/lib/dates";
 import { MODULES, ROLES, type Module } from "@/lib/types";
 import {
   Avatar,
@@ -57,6 +58,8 @@ import {
   Tabs,
 } from "./shared";
 import { CaseDetails } from "./case-tools";
+import { Profile } from "./profile";
+import { moduleLink } from "@/lib/navigation";
 import { Dashboard } from "./dashboard";
 import { CasesPage } from "./cases-page";
 import { ActionsPage, EndorsementsPage } from "./operations";
@@ -105,6 +108,7 @@ const NAV = [
 const subscribeHydration = () => () => {};
 export function Workspace() {
   const app = useApp();
+  const [recoveryReset, setRecoveryReset] = useState(false);
   // Keep the server and first hydration render identical even if local data
   // initializes before Next.js hydrates this Suspense boundary.
   const hydrated = useSyncExternalStore(
@@ -123,28 +127,27 @@ export function Workspace() {
         {app.storageError && (
           <div className="row">
             <Btn onClick={app.recover}>Download backup</Btn>
-            <Btn variant="primary" onClick={app.reset}>
+            <Btn variant="primary" onClick={() => setRecoveryReset(true)}>
               Reset demo data
             </Btn>
           </div>
         )}
+        <Confirm
+          open={recoveryReset}
+          onClose={() => setRecoveryReset(false)}
+          onConfirm={app.reset}
+          title="Reset unreadable demo data?"
+          text="Download a backup first. This replaces this browser's saved records with a fresh fictional dataset."
+          danger
+        />
       </div>
     );
   return <ReadyWorkspace />;
 }
 function ReadyWorkspace() {
-  const {
-    state: s,
-    now,
-    commit,
-    openCase,
-    storageError,
-    recover,
-    reset,
-    guide,
-    setGuide,
-  } = useData();
+  const { state: s, now, commit, openCase, storageError, recover } = useData();
   const pathname = usePathname();
+  const params = useSearchParams();
   const router = useRouter();
   const page = (pathname.split("/")[1] || "dashboard") as Module;
   const nav = NAV.flatMap((g) => g.items).find((i) => i.id === page);
@@ -154,7 +157,6 @@ function ReadyWorkspace() {
   const [search, setSearch] = useState(false);
   const [notice, setNotice] = useState(false);
   const [profile, setProfile] = useState(false);
-  const [resetting, setResetting] = useState(false);
   const user = currentUser(s);
   const unread = s.notices.filter(
     (n) => n.userId === user.id && !n.read,
@@ -222,14 +224,6 @@ function ReadyWorkspace() {
             <span>CASE RESOLUTION WORKSPACE</span>
           </div>
         </Link>
-        <div className="workspace-label">
-          <span className="workspace-avatar">CR</span>
-          <div>
-            <strong>Customer Advocacy</strong>
-            <span>Internal operations</span>
-          </div>
-          <ChevronDown size={13} />
-        </div>
         <nav className="primary-nav" aria-label="Main navigation">
           {NAV.map((g) => (
             <div className="nav-group" key={g.label}>
@@ -241,12 +235,15 @@ function ReadyWorkspace() {
                     <item.icon size={17} />
                     <span>{item.name}</span>
                     {item.id === "actions" && allowed && (
-                      <b>
+                      <b title="Current overdue cases">
                         {
-                          visibleCases(s).filter(
-                            (c) =>
-                              !["Resolved", "Closed"].includes(c.status) &&
-                              c.dueAt < iso(now),
+                          actionQueue(s, {}, now).filter((row) =>
+                            queueMatches(
+                              row,
+                              "Overdue Cases",
+                              now,
+                              s.settings.approachingHours,
+                            ),
                           ).length
                         }
                       </b>
@@ -257,7 +254,11 @@ function ReadyWorkspace() {
                 return allowed ? (
                   <Link
                     key={item.id}
-                    href={"/" + item.id}
+                    href={
+                      item.id === "actions"
+                        ? moduleLink("actions", {}, { tab: "Overdue Cases" })
+                        : "/" + item.id
+                    }
                     className={"nav-item " + (page === item.id ? "active" : "")}
                     aria-current={page === item.id ? "page" : undefined}
                     title={item.name}
@@ -280,16 +281,6 @@ function ReadyWorkspace() {
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <button className="demo-card" onClick={() => setGuide(!guide)}>
-            <span className="demo-card-icon">
-              <Play size={16} />
-            </span>
-            <div>
-              <strong>Explore the full case journey</strong>
-              <span>Start the guided demonstration</span>
-            </div>
-            <ArrowRight size={13} />
-          </button>
           <div className="sidebar-user">
             <Avatar name={user.name} />
             <div>
@@ -401,16 +392,6 @@ function ReadyWorkspace() {
                   <UsersRound size={15} />
                   Your profile
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setGuide(!guide)}>
-                  <CircleHelp size={15} />
-                  Guided demonstration
-                </DropdownMenuItem>
-                {user.role === "Administrator" && (
-                  <DropdownMenuItem onClick={() => setResetting(true)}>
-                    <Activity size={15} />
-                    Reset demo data
-                  </DropdownMenuItem>
-                )}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -421,7 +402,11 @@ function ReadyWorkspace() {
             <Btn onClick={recover}>Download backup</Btn>
           </div>
         )}
-        <main className="page-content" key={page} id="main-content">
+        <main
+          className="page-content"
+          key={page + params.toString() + s.currentUserId}
+          id="main-content"
+        >
           {nav ? (
             can(s, page) ? (
               views[page]
@@ -454,15 +439,7 @@ function ReadyWorkspace() {
           title="Your demo profile"
           description="Use the role switcher to experience other employee perspectives."
         >
-          <div className="row">
-            <Avatar name={user.name} size="lg" />
-            <div>
-              <h2>{user.name}</h2>
-              <p className="muted">{user.role}</p>
-            </div>
-          </div>
-          <p>{user.email}</p>
-          <p className="muted">{user.schedule} · Asia/Manila</p>
+          <Profile key={user.id} />
           <FieldIdentity
             onSwitch={(id) => {
               switchUser(id);
@@ -471,15 +448,6 @@ function ReadyWorkspace() {
           />
         </Modal>
       )}
-      <Confirm
-        open={resetting}
-        onClose={() => setResetting(false)}
-        title="Reset demo data?"
-        text="This replaces all local records and edits with a fresh fictional dataset."
-        danger
-        onConfirm={reset}
-      />
-      {guide && <DemoGuide onClose={() => setGuide(false)} />}
     </div>
   );
 }
@@ -673,270 +641,5 @@ function NotificationCenter({ onClose }: { onClose: () => void }) {
         ))
       )}
     </Modal>
-  );
-}
-const DEMO_STEPS = [
-  [
-    "Receive a billing concern",
-    "Create a fictional customer’s billing case. Active assignment rules choose an available employee.",
-    "Create billing case",
-  ],
-  [
-    "Review case ownership",
-    "Confirm the department and workload-based assignment.",
-    "Review assignment",
-  ],
-  [
-    "Investigate the concern",
-    "Move the case into investigation. The activity timeline records this step.",
-    "Start investigation",
-  ],
-  [
-    "Coordinate with Billing",
-    "Create a linked endorsement to Billing Operations.",
-    "Endorse to Billing",
-  ],
-  [
-    "Schedule a follow-up",
-    "Create a reminder that stays linked to this case.",
-    "Create follow-up",
-  ],
-  [
-    "Review the Action Center",
-    "The follow-up now appears alongside the team’s pending actions.",
-    "Open Action Center",
-  ],
-  [
-    "Record the office response",
-    "Billing Operations verifies the charge and approves the adjustment.",
-    "Record Billing response",
-  ],
-  [
-    "Document the resolution",
-    "Record the root cause, resolution, and final action.",
-    "Resolve the case",
-  ],
-  [
-    "Close the case",
-    "Confirm completion and finish the remaining follow-up.",
-    "Close the case",
-  ],
-  [
-    "Review updated metrics",
-    "Resolution and employee productivity now include the completed case.",
-    "Open dashboard",
-  ],
-  [
-    "Generate the operational report",
-    "Create a monthly report snapshot that includes the new case.",
-    "Generate report",
-  ],
-  [
-    "Connect volume to staffing",
-    "The case contributes to historical volumes; forecasting can feed the staffing calculator.",
-    "Open forecasting",
-  ],
-];
-function DemoGuide({ onClose }: { onClose: () => void }) {
-  const { state: s, commit, openCase } = useData();
-  const router = useRouter();
-  const [step, setStep] = useState(0);
-  const [caseId, setCaseId] = useState("");
-  const [expanded, setExpanded] = useState(true);
-  const [error, setError] = useState("");
-  const c = s.cases.find((c) => c.id === caseId);
-  const run = () => {
-    setError("");
-    if (step === 0) {
-      commit({ type: "user.switch", id: "u1" }, true);
-      const result = commit({
-        type: "case.create",
-        input: {
-          subject: "Demo: unexpected charge on monthly statement",
-          description:
-            "Mika Villanueva requests a review of an unexpected charge. Coordinate with Billing Operations, record the approved adjustment, and confirm the outcome.",
-          firstName: "Mika",
-          lastName: "Villanueva",
-          email: "mika.demo@example.com",
-          phone: "09170001234",
-          category: "Billing Concern",
-          source: "Email",
-          priority: "Medium",
-          agentId: "",
-          departmentId: "d2",
-          receivedAt: iso(),
-          dueAt: "",
-        },
-      });
-      if (!result.ok) return;
-      setCaseId(result.id!);
-      router.push("/cases");
-      openCase(result.id!);
-      setStep(1);
-      return;
-    }
-    if (!c) {
-      setError("The demo case is unavailable. Restart the walkthrough.");
-      return;
-    }
-    let ok = true;
-    if (step === 1) openCase(c.id);
-    if (step === 2)
-      ok = commit({
-        type: "case.transition",
-        id: c.id,
-        status: "In Progress",
-      }).ok;
-    if (step === 3)
-      ok = commit({
-        type: "endorsement.save",
-        record: {
-          id: uid("END"),
-          caseId: c.id,
-          officeId: "o1",
-          endorsedBy: s.currentUserId,
-          reason:
-            "Please verify the unexpected charge and approve the appropriate billing adjustment.",
-          createdAt: iso(),
-          dueAt: addDays(iso(), 3),
-          status: "Pending",
-          response: "",
-        },
-      }).ok;
-    if (step === 4)
-      ok = commit({
-        type: "action.save",
-        record: {
-          id: uid("action"),
-          caseId: c.id,
-          title: "Follow up with Billing on the demo adjustment",
-          type: "Follow-up",
-          agentId: c.agentId,
-          departmentId: c.departmentId,
-          priority: "Medium",
-          dueAt: addDays(iso(), 1),
-          status: "Pending",
-          notes: "Confirm the adjustment before updating the customer.",
-        },
-      }).ok;
-    if (step === 5) {
-      openCase(null);
-      router.push("/actions?tab=Follow-ups");
-    }
-    if (step === 6) {
-      const e = s.endorsements.find((e) => e.caseId === c.id);
-      if (e)
-        ok = commit({
-          type: "endorsement.save",
-          record: {
-            ...e,
-            status: "Responded",
-            response:
-              "The duplicate charge was verified. Adjustment approved and posted to the fictional account.",
-          },
-        }).ok;
-    }
-    if (step === 7) {
-      ok = commit({
-        type: "case.transition",
-        id: c.id,
-        status: "Resolved",
-        resolution: {
-          summary: "Duplicate charge reversed and customer informed.",
-          rootCause:
-            "Duplicate billing adjustment posted during account reconciliation.",
-          finalAction:
-            "Billing Operations reversed the duplicate charge and verified the balance.",
-          closingNotes: "Customer accepted the correction.",
-        },
-      }).ok;
-      openCase(c.id);
-    }
-    if (step === 8)
-      ok = commit({ type: "case.transition", id: c.id, status: "Closed" }).ok;
-    if (step === 9) {
-      openCase(null);
-      router.push("/dashboard");
-    }
-    if (step === 10) {
-      openCase(null);
-      ok = commit({
-        type: "report.generate",
-        format: "CSV",
-        config: {
-          name: "Guided demo · Monthly Operations",
-          type: "Monthly Operations Report",
-          ...periodRange("Monthly"),
-          departmentId: "",
-          agentId: "",
-          category: "",
-          status: "",
-          priority: "",
-          columns: ["Case ID", "Subject", "Status", "Assigned Agent"],
-          charts: true,
-        },
-      }).ok;
-      router.push("/reports");
-    }
-    if (step === 11) {
-      openCase(null);
-      router.push("/forecasting");
-    }
-    if (ok) setStep(step + 1);
-  };
-  return (
-    <aside className="demo-guide" aria-label="Guided case demonstration">
-      <div className="row spread">
-        <button className="row" onClick={() => setExpanded(!expanded)}>
-          <span className="guide-play">
-            <Play size={13} />
-          </span>
-          <strong>Guided case journey</strong>
-          <span>{Math.min(step + 1, 12)}/12</span>
-        </button>
-        <IconBtn label="Close guided demonstration" onClick={onClose}>
-          <X size={15} />
-        </IconBtn>
-      </div>
-      {expanded && (
-        <div className="guide-body">
-          <div className="guide-progress">
-            <span style={{ width: (step / 12) * 100 + "%" }} />
-          </div>
-          {step < 12 ? (
-            <>
-              <h3>{DEMO_STEPS[step][0]}</h3>
-              <p>{DEMO_STEPS[step][1]}</p>
-              {caseId && (
-                <button className="case-id" onClick={() => openCase(caseId)}>
-                  {caseId}
-                </button>
-              )}
-              {error && <p className="text-red">{error}</p>}
-              <Btn variant="primary" onClick={run}>
-                {DEMO_STEPS[step][2]}
-                <ArrowRight size={14} />
-              </Btn>
-            </>
-          ) : (
-            <>
-              <h3>The full case journey is complete</h3>
-              <p>
-                Your case, activity, endorsement, follow-up, productivity, and
-                report all share one connected history.
-              </p>
-              <Btn
-                onClick={() => {
-                  setStep(0);
-                  setCaseId("");
-                }}
-              >
-                Start another demonstration
-              </Btn>
-            </>
-          )}
-        </div>
-      )}
-    </aside>
   );
 }

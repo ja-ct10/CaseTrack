@@ -11,6 +11,8 @@ import {
 import { toast } from "sonner";
 import { z } from "zod";
 import { makeSeed } from "./seed";
+import { normalizeReportSchedules } from "./scheduling";
+import { currentUser } from "./selectors";
 import { applyCommand, type Command } from "./engine";
 import { MODULES, PERMISSIONS, ROLES, type AppState } from "./types";
 const STORAGE_KEY = "casetrack.demo.v1";
@@ -81,6 +83,7 @@ const requiredShapes = {
     }),
   }),
   actions: recordArray({
+    sourceKey: z.string().optional(),
     caseId: z.string(),
     title: z.string(),
     type: z.string(),
@@ -116,8 +119,20 @@ const requiredShapes = {
     field: z.string(),
     operator: z.string(),
     value: z.string(),
-    yes: z.array(z.object({ type: z.string(), value: z.string() })),
-    no: z.array(z.object({ type: z.string(), value: z.string() })),
+    yes: z.array(
+      z.object({
+        type: z.string(),
+        value: z.string(),
+        reportScheduleId: z.string().optional(),
+      }),
+    ),
+    no: z.array(
+      z.object({
+        type: z.string(),
+        value: z.string(),
+        reportScheduleId: z.string().optional(),
+      }),
+    ),
     active: z.boolean(),
     createdBy: z.string(),
     schedule: z.string(),
@@ -133,6 +148,7 @@ const requiredShapes = {
     simulated: z.boolean(),
   }),
   notices: recordArray({
+    sourceKey: z.string().optional(),
     userId: z.string(),
     title: z.string(),
     text: z.string(),
@@ -141,6 +157,8 @@ const requiredShapes = {
     category: z.string(),
   }),
   reports: recordArray({
+    sourceCaseIds: z.array(z.string()).optional(),
+    sourceEndorsementIds: z.array(z.string()).optional(),
     config: z.object({
       name: z.string(),
       type: z.string(),
@@ -296,8 +314,6 @@ interface Context {
   reset: () => void;
   storageError: string;
   recover: () => void;
-  guide: boolean;
-  setGuide: (open: boolean) => void;
 }
 const AppContext = createContext<Context | null>(null);
 export function AppProvider({ children }: { children: ReactNode }) {
@@ -306,8 +322,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [now, setNow] = useState(0);
   const [selectedCase, openCase] = useState<string | null>(null);
   const [storageError, setStorageError] = useState("");
-  const [guide, setGuide] = useState(false);
   const replace = useCallback((next: AppState) => {
+    normalizeReportSchedules(next);
     ref.current = next;
     setState(next);
     document.documentElement.classList.toggle("dark", next.theme === "dark");
@@ -334,6 +350,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             );
             return;
           }
+          normalizeReportSchedules(parsed);
           ref.current = parsed;
           setState(parsed);
           document.documentElement.classList.toggle(
@@ -381,9 +398,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [replace],
   );
   const reset = () => {
+    if (ref.current && currentUser(ref.current).role !== "Administrator") {
+      toast.error("Only an administrator can reset demo data.");
+      return;
+    }
     replace(makeSeed());
     openCase(null);
-    setGuide(false);
     setNow(Date.now());
     toast.success("Demo data reset");
   };
@@ -413,8 +433,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
         reset,
         storageError,
         recover,
-        guide,
-        setGuide,
       }}
     >
       {children}

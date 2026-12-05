@@ -1,5 +1,7 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   Bar,
   BarChart,
@@ -18,8 +20,16 @@ import {
 } from "lucide-react";
 import { useData } from "@/lib/store";
 import { uid } from "@/lib/engine";
-import { can, employeeName, reportData } from "@/lib/selectors";
-import { dateLabel, dateTime, iso, localDay, periodRange } from "@/lib/dates";
+import { can, employeeName, reportData, visibleReports } from "@/lib/selectors";
+import { readFilters, moduleLink } from "@/lib/navigation";
+import {
+  dateLabel,
+  dateTime,
+  iso,
+  localDay,
+  periodRange,
+  validRange,
+} from "@/lib/dates";
 import { exportReport } from "@/lib/export";
 import {
   PRIORITIES,
@@ -56,8 +66,10 @@ const COLUMNS = [
   "SLA Status",
 ];
 export function ReportsPage() {
-  const { state: s, commit } = useData();
-  const [tab, setTab] = useState("Report Builder");
+  const { state: s, commit, now } = useData();
+  const params = useSearchParams();
+  const initial = readFilters(params);
+  const [tab, setTab] = useState(params.get("tab") || "Report Builder");
   const [config, setConfig] = useState<ReportConfig>({
     name: "Monthly Operations Report",
     type: "Monthly Operations Report",
@@ -76,17 +88,31 @@ export function ReportsPage() {
       "Department",
     ],
     charts: true,
+    ...Object.fromEntries(
+      Object.entries(initial).filter(([, value]) => !!value),
+    ),
+    bucket: params.get("bucket") || undefined,
   });
   const [format, setFormat] = useState<Report["format"]>("CSV");
-  const [viewing, setViewing] = useState<Report | null>(null);
-  const [schedule, setSchedule] = useState<ReportSchedule | null>(null);
+  const [viewingRecord, setViewing] = useState<Report | null>(null);
+  const viewing = viewingRecord
+    ? s.reports.find((report) => report.id === viewingRecord.id) || viewingRecord
+    : null;
+  const [schedule, setSchedule] = useState<ReportSchedule | null>(() =>
+    can(s, "reports", "Manage")
+      ? s.schedules.find((r) => r.id === params.get("schedule")) || null
+      : null,
+  );
   const patch = (p: Partial<ReportConfig>) => setConfig({ ...config, ...p });
-  const data = reportData(s, config);
+  const rangeValid = validRange(config.from, config.to);
+  const data = rangeValid
+    ? reportData(s, config, now)
+    : { rows: [], metrics: {}, sourceCaseIds: [], sourceEndorsementIds: [] };
   const preview: Report = {
     id: "preview",
     config,
     format,
-    at: iso(),
+    at: iso(now),
     by: s.currentUserId,
     status: "Ready",
     ...data,
@@ -100,8 +126,7 @@ export function ReportsPage() {
   return (
     <>
       <Header
-        eyebrow="Automation & Insights / Reports"
-        title="Your operations, clearly reported"
+        title="Reports & Analytics"
         description="Build reliable reports from the same records your team works with."
         actions={
           can(s, "reports", "Manage") && (
@@ -132,6 +157,20 @@ export function ReportsPage() {
         value={tab}
         onChange={setTab}
       />
+      {!rangeValid && (
+        <div className="notice-strip red">
+          Choose valid start and end dates.
+        </div>
+      )}
+      {config.bucket && tab === "Report Builder" && (
+        <div className="notice-strip blue">
+          Dashboard selection: {config.bucket} · Reporting dates and employee
+          scope retained.{" "}
+          <Btn variant="ghost" onClick={() => patch({ bucket: undefined })}>
+            Clear selection
+          </Btn>
+        </div>
+      )}
       {tab === "Report Builder" ? (
         <div className="report-layout">
           <Panel
@@ -265,12 +304,7 @@ export function ReportsPage() {
               {can(s, "reports", "Create") && (
                 <Btn
                   variant="primary"
-                  disabled={
-                    !config.name.trim() ||
-                    !config.from ||
-                    !config.to ||
-                    config.from > config.to
-                  }
+                  disabled={!config.name.trim() || !rangeValid}
                   onClick={() => {
                     const result = commit({
                       type: "report.generate",
@@ -281,15 +315,18 @@ export function ReportsPage() {
                   }}
                 >
                   <FileBarChart size={15} />
-                  Generate report
+                  Save report snapshot
                 </Btn>
               )}
               {can(s, "reports", "Export") && (
-                <Btn onClick={() => openDownload(preview)}>
+                <Btn
+                  disabled={!rangeValid}
+                  onClick={() => openDownload(preview)}
+                >
                   <Download size={14} />
                   {format === "PDF"
                     ? "Print / Save as PDF"
-                    : "Export " + format}
+                    : "Export preview " + format}
                 </Btn>
               )}
             </div>
@@ -299,7 +336,7 @@ export function ReportsPage() {
       ) : tab === "Report History" ? (
         <Panel className="table-panel">
           <DataTable
-            data={s.reports}
+            data={visibleReports(s)}
             columns={[
               {
                 key: "name",
@@ -362,8 +399,21 @@ export function ReportsPage() {
           <div className="notice-strip blue">
             <CalendarClock size={16} />
             <span>
-              Schedules and recipient delivery are simulated. Run due schedules
-              in Workflows; reports are generated locally and no email is sent.
+              Schedules and recipient delivery are simulated. Reports are
+              generated locally and no email is sent.
+              {can(s, "workflows", "Edit") && (
+                <Link
+                  className="text-link"
+                  href={moduleLink(
+                    "workflows",
+                    {},
+                    { tab: "Testing & Simulation" },
+                  )}
+                >
+                  {" "}
+                  Open Testing & Simulation
+                </Link>
+              )}
             </span>
           </div>
           <Panel className="table-panel">

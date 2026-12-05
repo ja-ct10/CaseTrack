@@ -8,6 +8,8 @@ import type {
   CapacityInputs,
   ReportConfig,
   Status,
+  ActionItem,
+  Report,
 } from "./types";
 import {
   DAY,
@@ -38,6 +40,151 @@ export function visibleCases(s: AppState) {
       ),
     );
   return s.cases;
+}
+export function visibleEndorsements(s: AppState) {
+  const ids = new Set(visibleCases(s).map((c) => c.id));
+  const user = currentUser(s);
+  return s.endorsements.filter(
+    (e) =>
+      ids.has(e.caseId) &&
+      (user.role !== "Partner Office Staff" || e.officeId === user.officeId),
+  );
+}
+
+export const UPCOMING_DAYS = 7;
+export interface ActionQueueRow {
+  id: string;
+  source: "case" | "action" | "endorsement";
+  sourceId: string;
+  sourceKey: string;
+  caseId: string;
+  title: string;
+  subject: string;
+  agentId: string;
+  departmentId: string;
+  priority: string;
+  dueAt: string;
+  status: string;
+  type: string;
+  unassigned?: boolean;
+  record?: ActionItem;
+}
+
+export function actionQueue(
+  s: AppState,
+  filters: Partial<Filters> = {},
+  now = Date.now(),
+) {
+  const cases = visibleCases(s);
+  const byId = new Map(cases.map((c) => [c.id, c]));
+  const rows: ActionQueueRow[] = [
+    ...cases
+      .filter((c) => isActive(c.status))
+      .map((c) => ({
+        id: "case-" + c.id,
+        source: "case" as const,
+        sourceId: c.id,
+        sourceKey: "deadline:" + c.id + ":" + c.dueAt,
+        caseId: c.id,
+        subject: c.subject,
+        title: !c.agentId
+          ? "Assign an owner to this case"
+          : c.dueAt < iso(now)
+            ? "Resolve or escalate overdue case"
+            : "Review case before resolution deadline",
+        agentId: c.agentId,
+        departmentId: c.departmentId,
+        priority: c.priority,
+        dueAt: c.dueAt,
+        status: "Pending",
+        type: "Case reminder",
+        unassigned: !c.agentId,
+      })),
+    ...s.actions
+      .filter((a) => byId.has(a.caseId))
+      .map((a) => ({
+        ...a,
+        id: "action-" + a.id,
+        source: "action" as const,
+        sourceId: a.id,
+        sourceKey: a.sourceKey || "action:" + a.id,
+        record: a,
+        subject: byId.get(a.caseId)!.subject,
+      })),
+    ...visibleEndorsements(s)
+      .filter((e) => !["Responded", "Completed"].includes(e.status))
+      .map((e) => {
+        const c = byId.get(e.caseId)!;
+        return {
+          id: "endorsement-" + e.id,
+          source: "endorsement" as const,
+          sourceId: e.id,
+          sourceKey: "endorsement:" + e.id + ":" + e.dueAt,
+          caseId: c.id,
+          subject: c.subject,
+          title:
+            "Await response: " +
+            s.offices.find((o) => o.id === e.officeId)?.name,
+          agentId: c.agentId,
+          departmentId: c.departmentId,
+          priority: c.priority,
+          dueAt: e.dueAt,
+          status: "Pending",
+          type: "Endorsement reminder",
+        };
+      }),
+  ];
+  return rows
+    .filter(
+      (r) =>
+        (!filters.departmentId || r.departmentId === filters.departmentId) &&
+        (!filters.agentId || r.agentId === filters.agentId),
+    )
+    .sort((a, b) => a.dueAt.localeCompare(b.dueAt));
+}
+
+export function queueMatches(
+  row: ActionQueueRow,
+  bucket: string,
+  now: number,
+  approachingHours: number,
+) {
+  if (bucket === "Completed")
+    return row.source === "action" && row.status === "Completed";
+  if (row.status === "Completed") return false;
+  const overdue = row.dueAt < iso(now);
+  const upcoming =
+    row.dueAt > iso(now) && Date.parse(row.dueAt) <= now + UPCOMING_DAYS * DAY;
+  switch (bucket) {
+    case "Overdue":
+      return overdue;
+    case "Due Today":
+      return localDay(row.dueAt) === localDay(now);
+    case "Upcoming":
+      return upcoming;
+    case "Approaching":
+      return (
+        row.source === "case" &&
+        row.dueAt >= iso(now) &&
+        Date.parse(row.dueAt) <= now + approachingHours * 3600000
+      );
+    case "Overdue Cases":
+      return row.source === "case" && overdue;
+    case "Cases Due Today":
+      return row.source === "case" && localDay(row.dueAt) === localDay(now);
+    case "Upcoming Case Deadlines":
+      return row.source === "case" && upcoming;
+    case "Follow-ups":
+      return row.source === "action" && row.type === "Follow-up";
+    case "Escalations":
+      return row.source === "action" && row.type === "Escalation";
+    case "Endorsements":
+      return row.source === "endorsement";
+    case "Unassigned":
+      return row.source === "case" && !!row.unassigned;
+    default:
+      return true;
+  }
 }
 export const employeeName = (s: AppState, id: string) =>
   s.employees.find((u) => u.id === id)?.name || "Unassigned";
@@ -123,7 +270,68 @@ export function metrics(s: AppState, f: Filters, now = Date.now()) {
     active,
     cases,
     cutoff,
+    incomingCases: incoming,
+    resolvedCases: resolved,
+    resolutionDates: resolvedMap,
+    slaCases: sla,
+    cohortCases: incoming.filter((c) => !isActive(c.status)),
   };
+}
+
+export function selectCaseBucket(
+  s: AppState,
+  f: Partial<Filters>,
+  bucket = "",
+  now = Date.now(),
+) {
+  if (f.from && f.to) {
+    const m = metrics(s, f as Filters, now);
+    switch (bucket) {
+      case "incoming":
+        return m.incomingCases;
+      case "resolved":
+        return m.resolvedCases;
+      case "sla":
+        return m.slaCases;
+      case "cohort":
+        return m.cohortCases;
+      case "active":
+        return m.active;
+      case "overdue":
+        return m.active.filter((c) => c.dueAt < m.cutoff);
+      case "unassigned":
+        return m.active.filter((c) => !c.agentId);
+      default:
+        return m.cases;
+    }
+  }
+  const cases = filterCases(s, f, false, now);
+  return cases.filter((c) =>
+    bucket === "active"
+      ? isActive(c.status)
+      : bucket === "overdue"
+        ? isActive(c.status) && c.dueAt < iso(now)
+        : bucket === "unassigned"
+          ? isActive(c.status) && !c.agentId
+          : true,
+  );
+}
+
+export function visibleReports(s: AppState) {
+  if (!can(s, "reports")) return [];
+  const user = currentUser(s);
+  if (!["CCR Agent", "Partner Office Staff"].includes(user.role))
+    return s.reports;
+  const cases = new Set(visibleCases(s).map((c) => c.id));
+  const endorsements = new Set(visibleEndorsements(s).map((e) => e.id));
+  return s.reports.filter(
+    (r: Report) =>
+      r.sourceCaseIds &&
+      r.sourceCaseIds.every((id) => cases.has(id)) &&
+      (user.role !== "Partner Office Staff" ||
+        (r.sourceEndorsementIds &&
+          r.sourceEndorsementIds.every((id) => endorsements.has(id)))),
+  );
 }
 export const METRIC_HELP: Record<string, string> = {
   "Incoming Cases": "Cases received during the selected period.",
@@ -156,7 +364,6 @@ export function series(s: AppState, f: Filters, now = Date.now()) {
       DAY,
   );
   const step = days > 100 ? 30 : days > 40 ? 7 : 1;
-  const ids = new Set(m.cases.map((c) => c.id));
   const result = [];
   for (let offset = 0; offset < days; offset += step) {
     const from = localDay(
@@ -176,17 +383,9 @@ export function series(s: AppState, f: Filters, now = Date.now()) {
         day: "numeric",
       }).format(new Date(startOfDay(from))),
       Incoming: m.cases.filter((c) => inRange(c.receivedAt, from, to)).length,
-      Resolved: new Set(
-        s.events
-          .filter(
-            (e) =>
-              ids.has(e.caseId) &&
-              e.kind === "resolved" &&
-              inRange(e.at, from, to) &&
-              e.at <= m.cutoff,
-          )
-          .map((e) => e.caseId),
-      ).size,
+      Resolved: m.resolvedCases.filter((c) =>
+        inRange(m.resolutionDates.get(c.id)!, from, to),
+      ).length,
     });
   }
   return result;
@@ -194,31 +393,27 @@ export function series(s: AppState, f: Filters, now = Date.now()) {
 export function workload(s: AppState, u: Employee, now = Date.now()) {
   const cases = visibleCases(s).filter((c) => c.agentId === u.id);
   const active = cases.filter((c) => isActive(c.status));
-  const resolved = cases.filter((c) => !isActive(c.status));
-  const withSla = resolved.filter((c) => c.sla && c.resolvedAt);
+  const report = metrics(
+    s,
+    {
+      from: localDay(
+        Math.min(now, ...cases.map((c) => Date.parse(c.receivedAt))),
+      ),
+      to: localDay(now),
+      agentId: u.id,
+    },
+    now,
+  );
   return {
     employee: u,
     active: active.length,
     pending: active.filter((c) => ["Pending", "Endorsed"].includes(c.status))
       .length,
-    resolved: resolved.length,
+    resolved: report.resolved,
     overdue: active.filter((c) => new Date(c.dueAt).getTime() < now).length,
     load: u.capacity ? (active.length / u.capacity) * 100 : 0,
-    average: resolved.length
-      ? resolved.reduce(
-          (a, c) =>
-            a +
-            (new Date(c.resolvedAt || c.receivedAt).getTime() -
-              new Date(c.receivedAt).getTime()) /
-              DAY,
-          0,
-        ) / resolved.length
-      : 0,
-    sla: withSla.length
-      ? (withSla.filter((c) => c.resolvedAt! <= c.dueAt).length /
-          withSla.length) *
-        100
-      : null,
+    average: report.averageDays ?? 0,
+    sla: report.slaRate,
   };
 }
 export function suggestedAgent(s: AppState, departmentId: string) {
@@ -247,6 +442,31 @@ export const CAPACITY_DEFAULTS: CapacityInputs = {
   employees: 5,
   utilization: 100,
 };
+export function availableStaff(s: AppState, departmentId = "") {
+  return s.employees.filter(
+    (u) =>
+      u.active &&
+      u.role === "CCR Agent" &&
+      u.availability === "Available" &&
+      (!departmentId || u.departmentId === departmentId),
+  );
+}
+export function staffingInputs(
+  s: AppState,
+  now = Date.now(),
+  departmentId = "",
+  category = "",
+): CapacityInputs {
+  const fc = forecast(s, 30, 30, departmentId, category, now);
+  return {
+    ...CAPACITY_DEFAULTS,
+    volume: Number(fc.average.toFixed(2)),
+    backlog: fc.backlog,
+    hours: s.settings.hours,
+    productive: s.settings.productive,
+    employees: availableStaff(s, departmentId).length,
+  };
+}
 export function capacity(i: CapacityInputs) {
   if (
     i.handling <= 0 ||
@@ -287,11 +507,13 @@ export function forecast(
   category = "",
   now = Date.now(),
   historyDays = 90,
+  agentId = "",
 ) {
   const today = localDay(now);
   const cases = visibleCases(s).filter(
     (c) =>
       (!departmentId || c.departmentId === departmentId) &&
+      (!agentId || c.agentId === agentId) &&
       (!category || c.category === category),
   );
   const counts = new Map<string, number>();
@@ -362,19 +584,14 @@ export function caseRows(s: AppState, cases: CaseRecord[], now = Date.now()) {
           : "Beyond SLA",
   }));
 }
-export function reportData(s: AppState, config: ReportConfig) {
+export function reportData(
+  s: AppState,
+  config: ReportConfig,
+  now = Date.now(),
+) {
   const f = { ...config };
-  const m = metrics(s, f);
-  const resolvedIds = new Set(
-    s.events
-      .filter(
-        (e) =>
-          e.kind === "resolved" &&
-          inRange(e.at, config.from, config.to) &&
-          e.at <= m.cutoff,
-      )
-      .map((e) => e.caseId),
-  );
+  const m = metrics(s, f, now);
+  const resolvedIds = new Set(m.resolvedCases.map((c) => c.id));
   let rows: Record<string, string | number>[] = caseRows(
     s,
     m.cases.filter(
@@ -385,6 +602,12 @@ export function reportData(s: AppState, config: ReportConfig) {
     ),
     new Date(m.cutoff).getTime(),
   );
+  if (config.bucket)
+    rows = caseRows(
+      s,
+      selectCaseBucket(s, config, config.bucket, now),
+      Date.parse(m.cutoff),
+    );
   if (config.type === "Case Aging Report")
     rows = caseRows(s, m.active, new Date(m.cutoff).getTime()).map((r) => ({
       ...r,
@@ -394,22 +617,19 @@ export function reportData(s: AppState, config: ReportConfig) {
       ),
     }));
   if (config.type === "SLA Compliance Report")
-    rows = caseRows(
-      s,
-      m.cases.filter((c) => c.sla),
-      new Date(m.cutoff).getTime(),
-    );
+    rows = caseRows(s, m.slaCases, new Date(m.cutoff).getTime());
   if (config.type === "Individual Productivity Report")
     rows = s.employees
       .filter(
         (u) =>
           u.role === "CCR Agent" &&
+          (currentUser(s).role !== "CCR Agent" || u.id === s.currentUserId) &&
           (!config.departmentId || u.departmentId === config.departmentId) &&
           (!config.agentId || u.id === config.agentId),
       )
       .map((u) => {
         const uf = { ...f, agentId: u.id };
-        const um = metrics(s, uf);
+        const um = metrics(s, uf, now);
         return {
           Agent: u.name,
           Department: departmentName(s, u.departmentId),
@@ -423,7 +643,7 @@ export function reportData(s: AppState, config: ReportConfig) {
     rows = s.departments
       .filter((d) => !config.departmentId || d.id === config.departmentId)
       .map((d) => {
-        const dm = metrics(s, { ...f, departmentId: d.id });
+        const dm = metrics(s, { ...f, departmentId: d.id }, now);
         return {
           Department: d.name,
           Incoming: dm.incoming,
@@ -434,7 +654,7 @@ export function reportData(s: AppState, config: ReportConfig) {
       });
   if (config.type === "Endorsement Monitoring Report") {
     const ids = new Set(m.cases.map((c) => c.id));
-    rows = s.endorsements
+    rows = visibleEndorsements(s)
       .filter(
         (e) =>
           ids.has(e.caseId) && inRange(e.createdAt, config.from, config.to),
@@ -456,6 +676,8 @@ export function reportData(s: AppState, config: ReportConfig) {
       config.departmentId,
       config.category,
       new Date(endOfDay(config.to)).getTime(),
+      90,
+      config.agentId,
     );
     rows = fc.future.map((d) => ({
       Date: d.date,
@@ -463,7 +685,9 @@ export function reportData(s: AppState, config: ReportConfig) {
     }));
   }
   if (config.type === "Manpower Capacity Planning Report") {
-    const i = s.scenarios.at(-1)?.inputs || CAPACITY_DEFAULTS;
+    const i =
+      s.scenarios.at(-1)?.inputs ||
+      staffingInputs(s, now, config.departmentId, config.category);
     const result = capacity(i);
     rows = Object.entries({ ...i, ...result }).map(([Metric, Value]) => ({
       Metric,
@@ -483,6 +707,10 @@ export function reportData(s: AppState, config: ReportConfig) {
   });
   return {
     rows: selected,
+    sourceCaseIds: m.cases.map((c) => c.id),
+    sourceEndorsementIds: visibleEndorsements(s)
+      .filter((e) => m.cases.some((c) => c.id === e.caseId))
+      .map((e) => e.id),
     metrics: {
       "Incoming cases": m.incoming,
       "Resolved cases": m.resolved,

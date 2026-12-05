@@ -159,6 +159,7 @@ export interface ActionItem {
   status: "Pending" | "Completed";
   completedAt?: string;
   notes: string;
+  sourceKey?: string;
 }
 export type EndorsementStatus =
   "Pending" | "Acknowledged" | "In Progress" | "Responded" | "Completed";
@@ -209,6 +210,7 @@ export const ACTION_TYPES = [
 export interface WorkflowAction {
   type: string;
   value: string;
+  reportScheduleId?: string;
 }
 export interface Workflow {
   id: string;
@@ -245,6 +247,7 @@ export interface Notice {
   at: string;
   read: boolean;
   category: string;
+  sourceKey?: string;
 }
 export interface ReportConfig {
   name: string;
@@ -258,6 +261,7 @@ export interface ReportConfig {
   priority: string;
   columns: string[];
   charts: boolean;
+  bucket?: string;
 }
 export interface Report {
   id: string;
@@ -268,6 +272,8 @@ export interface Report {
   status: "Ready";
   rows: Record<string, string | number>[];
   metrics: Record<string, string | number>;
+  sourceCaseIds?: string[];
+  sourceEndorsementIds?: string[];
 }
 export interface ReportSchedule {
   id: string;

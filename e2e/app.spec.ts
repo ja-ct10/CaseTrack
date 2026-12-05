@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Locator } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 async function ready(
   page: import("@playwright/test").Page,
@@ -6,6 +6,55 @@ async function ready(
 ) {
   await page.goto(path);
   await expect(page.locator(".page-content h1")).toBeVisible();
+}
+
+async function expectCircularAvatars(avatars: Locator) {
+  const measure = () =>
+    avatars.evaluateAll((elements) =>
+      elements.map((element) => {
+        const bounds = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        return {
+          width: bounds.width,
+          height: bounds.height,
+          size: element.classList.contains("lg")
+            ? 49
+            : element.classList.contains("md")
+              ? 33
+              : 25,
+          radius: style.borderRadius,
+          grow: style.flexGrow,
+          shrink: style.flexShrink,
+          align: style.alignItems,
+          justify: style.justifyContent,
+          display: style.display,
+        };
+      }),
+    );
+  await expect
+    .poll(async () => {
+      const metrics = await measure();
+      return (
+        metrics.length > 0 &&
+        metrics.every(
+          (avatar) =>
+            avatar.width === avatar.size && avatar.height === avatar.size,
+        )
+      );
+    })
+    .toBe(true);
+  const metrics = await measure();
+  expect(metrics.length).toBeGreaterThan(0);
+  for (const avatar of metrics) {
+    expect(avatar.width).toBe(avatar.size);
+    expect(avatar.height).toBe(avatar.size);
+    expect(avatar.radius).toBe("50%");
+    expect(avatar.grow).toBe("0");
+    expect(avatar.shrink).toBe("0");
+    expect(avatar.align).toBe("center");
+    expect(avatar.justify).toBe("center");
+    expect(["flex", "inline-flex"]).toContain(avatar.display);
+  }
 }
 test("every module navigates without browser errors and fits laptop/mobile", async ({
   page,
@@ -30,7 +79,7 @@ test("every module navigates without browser errors and fits laptop/mobile", asy
     "users",
     "settings",
   ]) {
-    await page.locator('.primary-nav a[href="/' + path + '"]').click();
+    await page.locator('.primary-nav a[href^="/' + path + '"]').click();
     await expect(page.locator(".page-content h1")).toBeVisible();
     expect(
       await page.evaluate(
@@ -65,7 +114,7 @@ test("every module navigates without browser errors and fits laptop/mobile", asy
     .click();
   await page.locator('.primary-nav a[href="/cases"]').click();
   await expect(
-    page.getByRole("heading", { name: "Case management", exact: true }),
+    page.getByRole("heading", { name: "Cases", exact: true }),
   ).toBeVisible();
   expect(
     await page.evaluate(
@@ -157,54 +206,165 @@ test("case form, timeline, attachments, CSV and refresh persistence work", async
   expect(text).toContain("Browser test: duplicate billing adjustment");
   expect(text).not.toContain("\\uFEFF");
 });
-test("guided billing journey updates linked records and report history", async ({
+test("case lifecycle updates linked records and report history through the UI", async ({
   page,
 }) => {
-  await ready(page);
-  await page
-    .getByRole("button", { name: /Explore the full case journey/ })
-    .click();
-  const labels = [
-    "Create billing case",
-    "Review assignment",
-    "Start investigation",
-    "Endorse to Billing",
-    "Create follow-up",
-    "Open Action Center",
-    "Record Billing response",
-    "Resolve the case",
-    "Close the case",
-    "Open dashboard",
-    "Generate report",
-    "Open forecasting",
-  ];
-  for (const label of labels) {
-    await page
-      .locator(".demo-guide")
-      .getByRole("button", { name: label, exact: true })
-      .click();
-    const dialogs = page.getByRole("dialog");
-    if (await dialogs.count())
-      await dialogs
-        .last()
-        .getByRole("button", { name: "Close", exact: true })
-        .click();
-  }
+  const subject = "Browser lifecycle: unexpected billing charge";
+  const followUp = "Verify the billing adjustment with the partner office";
+  await ready(page, "/cases");
+  await page.getByRole("button", { name: "Create case", exact: true }).click();
+  const form = page.getByRole("dialog");
+  await form.getByLabel(/Case subject/).fill(subject);
+  await form
+    .getByLabel(/^Description/)
+    .fill("Review an unexpected charge and coordinate the billing adjustment.");
+  await form.getByLabel(/Customer first name/).fill("Mika");
+  await form.getByLabel(/Customer last name/).fill("Villanueva");
+  await form.getByLabel(/Customer email/).fill("mika.lifecycle@example.com");
+  await form.getByLabel(/Customer phone/).fill("09170001234");
+  await form.getByLabel(/^Category/).selectOption("Billing Concern");
+  await form.getByLabel(/^Department/).selectOption("d2");
+  await form.getByRole("button", { name: "Create case", exact: true }).click();
   await expect(
-    page.getByText("The full case journey is complete", { exact: true }),
+    page.getByRole("heading", { name: subject, exact: true }),
   ).toBeVisible();
+  const caseId = await page
+    .getByRole("dialog")
+    .locator('[data-slot="dialog-title"]')
+    .innerText();
+  const detail = page.getByRole("dialog", { name: caseId, exact: true });
+  await expect(
+    detail
+      .locator(".case-detail-head .badge")
+      .filter({ hasText: /^Assigned$/ }),
+  ).toBeVisible();
+  await detail
+    .locator(".panel")
+    .filter({ hasText: "Move case forward" })
+    .getByRole("combobox")
+    .selectOption("In Progress");
+  await detail
+    .getByRole("button", { name: "Update status", exact: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Move case to In Progress?", exact: true })
+    .getByRole("button", { name: "Confirm", exact: true })
+    .click();
+  await expect(
+    detail
+      .locator(".case-detail-head .badge")
+      .filter({ hasText: /^In Progress$/ }),
+  ).toBeVisible();
+
+  await detail
+    .getByRole("button", { name: "Add follow-up", exact: true })
+    .click();
+  const actionForm = page.getByRole("dialog", {
+    name: "Schedule an action",
+    exact: true,
+  });
+  await actionForm.getByLabel(/Action description/).fill(followUp);
+  await actionForm
+    .getByRole("button", { name: "Save action", exact: true })
+    .click();
+  await detail.getByRole("tab", { name: "Endorsements", exact: true }).click();
+  await detail
+    .getByRole("button", { name: "Endorse case", exact: true })
+    .click();
+  const endorsementForm = page.getByRole("dialog", {
+    name: "Endorse a case",
+    exact: true,
+  });
+  await endorsementForm.getByLabel(/Partner office/).selectOption("o1");
+  await endorsementForm
+    .getByLabel(/Endorsement reason/)
+    .fill("Verify the unexpected charge and approve the adjustment.");
+  await endorsementForm
+    .getByRole("button", { name: "Create endorsement", exact: true })
+    .click();
+  await detail.getByRole("button", { name: "Close", exact: true }).click();
+
+  await page.locator('.primary-nav a[href^="/actions"]').click();
+  await page.getByRole("tab", { name: "Follow-ups", exact: true }).click();
+  await page
+    .getByRole("textbox", { name: "Search actions and cases…", exact: true })
+    .fill(followUp);
+  const actionRow = page.locator("tbody tr").filter({ hasText: followUp });
+  await expect(actionRow).toHaveCount(1);
+  await expect(actionRow).toContainText(caseId);
+  await actionRow.click();
+  await detail.getByRole("tab", { name: "Endorsements", exact: true }).click();
+  await detail
+    .getByRole("button", { name: "Record response / update", exact: true })
+    .click();
+  const responseForm = page.getByRole("dialog", {
+    name: "Update endorsement",
+    exact: true,
+  });
+  await responseForm
+    .getByRole("combobox", { name: "Status", exact: true })
+    .selectOption("Responded");
+  await responseForm
+    .getByLabel(/Office response/)
+    .fill("Duplicate charge confirmed; the adjustment is approved.");
+  await responseForm
+    .getByRole("button", { name: "Save endorsement", exact: true })
+    .click();
+  await expect(
+    detail.getByText(
+      "Duplicate charge confirmed; the adjustment is approved.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+
+  await detail.getByRole("tab", { name: "Resolution", exact: true }).click();
+  await detail
+    .getByLabel(/Resolution summary/)
+    .fill("Duplicate charge reversed and customer informed.");
+  await detail
+    .getByLabel(/Root cause/)
+    .fill("A duplicate adjustment was posted during reconciliation.");
+  await detail
+    .getByLabel(/Final action taken/)
+    .fill("Billing reversed the charge and verified the balance.");
+  await detail
+    .getByLabel(/Closing notes/)
+    .fill("The customer accepted the correction.");
+  await detail
+    .getByRole("button", { name: "Record resolution", exact: true })
+    .click();
+  await detail.getByRole("tab", { name: "Resolution", exact: true }).click();
+  await detail.getByRole("button", { name: "Close case", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Move case to Closed?", exact: true })
+    .getByRole("button", { name: "Confirm", exact: true })
+    .click();
+  await expect(
+    detail.locator(".case-detail-head .badge").filter({ hasText: /^Closed$/ }),
+  ).toBeVisible();
+  await detail.getByRole("tab", { name: "Activity", exact: true }).click();
+  await expect(detail.locator(".timeline")).toContainText("Closed");
+  await detail.getByRole("button", { name: "Close", exact: true }).click();
+  await page.locator('.primary-nav a[href="/reports"]').click();
+  await page
+    .getByRole("button", { name: "Save report snapshot", exact: true })
+    .click();
+  const report = page.getByRole("dialog");
+  await expect(
+    report.locator(".print-table tbody tr").filter({ hasText: caseId }),
+  ).toContainText("Closed");
   const state = await page.evaluate(() =>
     JSON.parse(localStorage.getItem("casetrack.demo.v1")!),
   );
-  const c = state.cases.find(
-    (c: { subject: string }) =>
-      c.subject === "Demo: unexpected charge on monthly statement",
-  );
+  const c = state.cases.find((c: { id: string }) => c.id === caseId);
   expect(c.status).toBe("Closed");
   expect(
     state.endorsements.find((e: { caseId: string }) => e.caseId === c.id)
       .status,
   ).toBe("Responded");
+  expect(
+    state.actions.filter((a: { caseId: string }) => a.caseId === c.id).length,
+  ).toBeGreaterThan(0);
   expect(
     state.actions
       .filter((a: { caseId: string }) => a.caseId === c.id)
@@ -216,17 +376,140 @@ test("guided billing journey updates linked records and report history", async (
         r["Case ID"] === c.id && r.Status === "Closed",
     ),
   ).toBe(true);
+  expect(
+    state.events.filter((e: { caseId: string }) => e.caseId === c.id).length,
+  ).toBeGreaterThan(6);
   await page.screenshot({
-    path: "artifacts/guided-demo-complete.png",
+    path: "artifacts/case-lifecycle-complete.png",
     fullPage: true,
   });
 });
+test("circular avatars and profile controls work across themes and layouts", async ({
+  page,
+}) => {
+  await ready(page);
+  await expect(page.locator(".demo-card, .demo-guide")).toHaveCount(0);
+  for (const theme of ["light", "dark"]) {
+    if (theme === "dark") {
+      await page
+        .getByRole("button", { name: "Switch to dark mode", exact: true })
+        .click();
+    }
+    for (const width of [1366, 900, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expectCircularAvatars(page.locator(".profile-trigger .avatar"));
+      if (width === 390) {
+        await page
+          .getByRole("button", { name: "Open navigation", exact: true })
+          .click();
+        await expectCircularAvatars(page.locator(".sidebar-user .avatar"));
+        await page.keyboard.press("Escape");
+      }
+      await page.locator(".profile-trigger").click();
+      const menu = page.getByRole("menu");
+      const roles = menu
+        .getByRole("menuitem")
+        .filter({ has: page.locator(".avatar") });
+      await expect(roles).toHaveCount(5);
+      await expectCircularAvatars(roles.locator(".avatar"));
+      await expect(roles.locator(":scope > svg")).toHaveCount(1);
+      await expect(
+        roles.filter({ hasText: "Administrator" }).locator(":scope > svg"),
+      ).toBeVisible();
+      await expect(
+        menu.getByRole("menuitem", {
+          name: "Guided demonstration",
+          exact: true,
+        }),
+      ).toHaveCount(0);
+      await expect(
+        menu.getByRole("menuitem", { name: "Reset demo data", exact: true }),
+      ).toHaveCount(0);
+      await menu
+        .getByRole("menuitem", { name: "Your profile", exact: true })
+        .click();
+      const profile = page.getByRole("dialog", {
+        name: "Your demo profile",
+        exact: true,
+      });
+      await expectCircularAvatars(profile.locator(".avatar"));
+      await expect(
+        profile.getByRole("combobox", {
+          name: "Switch demo employee",
+          exact: true,
+        }),
+      ).toBeVisible();
+      await profile.getByRole("button", { name: "Close", exact: true }).click();
+      await page.keyboard.press("Control+k");
+      await page
+        .getByRole("textbox", { name: "Global search", exact: true })
+        .fill("Alex Rivera");
+      await expect(page.locator(".search-results .avatar")).toHaveCount(1);
+      await expectCircularAvatars(page.locator(".search-results .avatar"));
+      await page
+        .getByRole("dialog", { name: "Search your workspace", exact: true })
+        .getByRole("button", { name: "Close", exact: true })
+        .click();
+    }
+    await page.locator(".profile-trigger").click();
+    await page.getByRole("menuitem").filter({ hasText: "Management" }).click();
+    await expect(page.getByRole("menu")).toBeHidden();
+    await expect(page.locator(".profile-trigger")).toContainText("Management");
+    await page.locator(".profile-trigger").click();
+    await expect(
+      page
+        .getByRole("menuitem")
+        .filter({ hasText: "Management" })
+        .locator(":scope > svg"),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.goto("/cases");
+    await expect(
+      page.getByText("This module is restricted for your demo role", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await page.locator(".profile-trigger").click();
+    await page
+      .getByRole("menuitem")
+      .filter({ hasText: "Administrator" })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Cases", exact: true }),
+    ).toBeVisible();
+    await expectCircularAvatars(page.locator("tbody .avatar:visible"));
+  }
+  await page.goto("/settings");
+  await page
+    .getByRole("button", { name: "Reset Demo Data", exact: true })
+    .click();
+  const reset = page.getByRole("dialog", {
+    name: "Reset all demo data?",
+    exact: true,
+  });
+  await reset.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Reset Demo Data", exact: true })
+    .click();
+  await reset.getByRole("button", { name: "Confirm", exact: true }).click();
+  await expect(reset).toBeHidden();
+  await expect(page.locator(".profile-trigger")).toContainText("Administrator");
+  expect(
+    await page.evaluate(
+      () => JSON.parse(localStorage.getItem("casetrack.demo.v1")!).cases.length,
+    ),
+  ).toBe(360);
+});
+
 test("staffing example and role restrictions behave consistently", async ({
   page,
 }) => {
   await ready(page, "/forecasting");
   await page
     .getByRole("tab", { name: "Manpower Capacity Planning", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Restore example", exact: true })
     .click();
   await expect(
     page
@@ -246,7 +529,7 @@ test("staffing example and role restrictions behave consistently", async ({
       .filter({ hasText: "Staffing Shortage" })
       .locator(".metric-value"),
   ).toHaveText("6");
-  await page.getByLabel("Available employees", { exact: true }).fill("11");
+  await page.getByLabel("Scenario employees", { exact: true }).fill("11");
   await expect(
     page
       .locator(".metric")
@@ -301,7 +584,9 @@ test("report builder downloads XLSX and prints all snapshot rows", async ({
     .getByRole("combobox", { name: "Export format", exact: true })
     .selectOption("Excel");
   const pending = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export Excel", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Export preview Excel", exact: true })
+    .click();
   const file = await pending;
   expect(file.suggestedFilename()).toMatch(/\.xlsx$/);
   const bytes = await readFile((await file.path())!);
@@ -315,7 +600,7 @@ test("report builder downloads XLSX and prints all snapshot rows", async ({
     };
   });
   await page
-    .getByRole("button", { name: "Generate report", exact: true })
+    .getByRole("button", { name: "Save report snapshot", exact: true })
     .click();
   await expect(page.getByRole("dialog")).toBeVisible();
   const count = await page
@@ -362,6 +647,9 @@ test("workflow editor tests both condition branches against shared records", asy
     .fill("Browser high-priority follow-through");
   await modal
     .getByRole("button", { name: "Save workflow", exact: true })
+    .click();
+  await page
+    .getByRole("tab", { name: "Testing & Simulation", exact: true })
     .click();
   await page
     .getByRole("textbox", {

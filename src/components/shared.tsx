@@ -2,7 +2,9 @@
 import {
   useMemo,
   useState,
+  useEffect,
   type ReactNode,
+  type RefObject,
   type ButtonHTMLAttributes,
 } from "react";
 import {
@@ -264,19 +266,26 @@ export function Metric({
         )}
       </div>
       <div className="metric-value">{value}</div>
-      <div className="metric-foot">
-        {delta !== undefined && delta !== null && (
-          <span
-            className={
-              "delta " + (delta >= 0 !== inverseTrend ? "positive" : "negative")
-            }
-          >
-            {delta >= 0 ? <ArrowUpRight size={12} /> : <ArrowDown size={12} />}{" "}
-            {Math.abs(delta).toFixed(0)}%
-          </span>
-        )}
-        <span>{detail || "Shared operational data"}</span>
-      </div>
+      {(detail || delta != null) && (
+        <div className="metric-foot">
+          {delta !== undefined && delta !== null && (
+            <span
+              className={
+                "delta " +
+                (delta >= 0 !== inverseTrend ? "positive" : "negative")
+              }
+            >
+              {delta >= 0 ? (
+                <ArrowUpRight size={12} />
+              ) : (
+                <ArrowDown size={12} />
+              )}{" "}
+              {Math.abs(delta).toFixed(0)}%
+            </span>
+          )}
+          {detail && <span>{detail}</span>}
+        </div>
+      )}
       {onClick && (
         <button
           className="metric-link"
@@ -477,6 +486,7 @@ export function DataTable<T extends { id: string }>({
   searchPlaceholder = "Search records…",
   pageSize = 10,
   toolbar,
+  exportRowsRef,
 }: {
   data: T[];
   columns: Col<T>[];
@@ -486,6 +496,7 @@ export function DataTable<T extends { id: string }>({
   searchPlaceholder?: string;
   pageSize?: number;
   toolbar?: ReactNode;
+  exportRowsRef?: RefObject<(() => T[]) | null>;
 }) {
   const [search, setSearch] = useState("");
   const [sorting, setSorting] = useState<SortingState>([]);
@@ -541,6 +552,8 @@ export function DataTable<T extends { id: string }>({
             ? c.value(row)
             : String((row as Record<string, unknown>)[c.key] ?? ""),
         header: c.label,
+        enableSorting: c.key !== "actions",
+        enableHiding: c.key !== "actions",
         cell: ({ row }: { row: { original: T } }) =>
           c.render
             ? c.render(row.original)
@@ -580,6 +593,14 @@ export function DataTable<T extends { id: string }>({
     initialState: { pagination: { pageSize } },
     autoResetPageIndex: true,
   });
+  useEffect(() => {
+    if (exportRowsRef)
+      exportRowsRef.current = () =>
+        table.getSortedRowModel().rows.map((row) => row.original);
+    return () => {
+      if (exportRowsRef) exportRowsRef.current = null;
+    };
+  }, [exportRowsRef, table]);
   return (
     <div className="data-table">
       <div className="table-toolbar">
@@ -687,10 +708,7 @@ export function DataTable<T extends { id: string }>({
           {Object.values(selection).filter(Boolean).length > 0
             ? Object.values(selection).filter(Boolean).length + " selected"
             : "Showing " +
-              Math.min(
-                table.getState().pagination.pageSize,
-                table.getFilteredRowModel().rows.length,
-              ) +
+              table.getRowModel().rows.length +
               " of " +
               table.getFilteredRowModel().rows.length}
         </span>

@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   Bar,
@@ -27,6 +27,8 @@ import { useData } from "@/lib/store";
 import { uid } from "@/lib/engine";
 import {
   CAPACITY_DEFAULTS,
+  staffingInputs,
+  availableStaff,
   can,
   capacity,
   departmentName,
@@ -58,23 +60,49 @@ import {
   Tabs,
   type Col,
 } from "./shared";
+import { EmployeeAvailability } from "./employee-availability";
+import { readFilters } from "@/lib/navigation";
 import { Chart } from "./dashboard";
 export function TeamPage() {
   const { state: s, now, commit, openCase } = useData();
   const params = useSearchParams();
   const [selected, setSelected] = useState(params.get("employee") || "");
-  const [tab, setTab] = useState("Assigned Cases");
-  const [dept, setDept] = useState("");
+  const [tab, setTab] = useState(params.get("tab") || "Assigned Cases");
+  const scope = readFilters(params);
+  const [dept, setDept] = useState(params.get("department") || "");
   const [reassign, setReassign] = useState(false);
   const [caseId, setCaseId] = useState("");
   const [destination, setDestination] = useState("");
   const agents = s.employees.filter(
-    (u) => u.role === "CCR Agent" && (!dept || u.departmentId === dept),
+    (u) =>
+      u.active && u.role === "CCR Agent" && (!dept || u.departmentId === dept),
   );
   const rows = agents.map((u) => ({ id: u.id, ...workload(s, u, now) }));
-  const active = visibleCases(s).filter((c) => isActive(c.status));
+  const exportRowsRef = useRef<(() => (typeof rows)[number][]) | null>(null);
+  const active = visibleCases(s).filter(
+    (c) => isActive(c.status) && (!dept || c.departmentId === dept),
+  );
   const selectedEmployee = s.employees.find((u) => u.id === selected);
   const detail = selectedEmployee ? workload(s, selectedEmployee, now) : null;
+  const selectedMetrics = selectedEmployee
+    ? metrics(
+        s,
+        {
+          from:
+            scope.from ||
+            s.cases.reduce(
+              (first, c) =>
+                c.receivedAt.slice(0, 10) < first
+                  ? c.receivedAt.slice(0, 10)
+                  : first,
+              localDay(now),
+            ),
+          to: scope.to || localDay(now),
+          agentId: selectedEmployee.id,
+        },
+        now,
+      )
+    : null;
   const selectedCases = visibleCases(s).filter((c) => c.agentId === selected);
   const employeeTrend = useMemo(
     () =>
@@ -170,7 +198,11 @@ export function TeamPage() {
       key: "id",
       label: "Case ID",
       render: (c) => (
-        <button className="case-id" onClick={() => openCase(c.id)}>
+        <button
+          className="case-id"
+          disabled={!can(s, "cases")}
+          onClick={() => openCase(c.id)}
+        >
           {c.id}
         </button>
       ),
@@ -190,8 +222,7 @@ export function TeamPage() {
   return (
     <>
       <Header
-        eyebrow="Operations / Team Management"
-        title="A balanced team. Better outcomes."
+        title="Team Management"
         description="Understand availability, case ownership, and where your team needs support."
         actions={
           <>
@@ -200,7 +231,7 @@ export function TeamPage() {
                 onClick={() =>
                   exportCSV(
                     "casetrack-team",
-                    rows.map((r) => ({
+                    (exportRowsRef.current?.() || rows).map((r) => ({
                       Employee: r.employee.name,
                       Team: departmentName(s, r.employee.departmentId),
                       Availability: r.employee.availability,
@@ -228,11 +259,7 @@ export function TeamPage() {
         }
       />
       <div className="metric-grid six">
-        <Metric
-          label="Total Employees"
-          value={s.employees.filter((u) => u.active).length}
-          icon={UsersRound}
-        />
+        <Metric label="Active Agents" value={agents.length} icon={UsersRound} />
         <Metric
           label="Available Employees"
           value={agents.filter((u) => u.availability === "Available").length}
@@ -246,7 +273,11 @@ export function TeamPage() {
         />
         <Metric
           label="Average Cases per Agent"
-          value={number(active.length / Math.max(1, agents.length), 1)}
+          value={number(
+            rows.reduce((total, row) => total + row.active, 0) /
+              Math.max(1, agents.length),
+            1,
+          )}
         />
         <Metric
           label="Overloaded Agents"
@@ -258,8 +289,16 @@ export function TeamPage() {
           label="Team Resolution Rate"
           value={
             number(
-              (visibleCases(s).filter((c) => !isActive(c.status)).length /
-                Math.max(1, visibleCases(s).length)) *
+              (visibleCases(s).filter(
+                (c) =>
+                  !isActive(c.status) && (!dept || c.departmentId === dept),
+              ).length /
+                Math.max(
+                  1,
+                  visibleCases(s).filter(
+                    (c) => !dept || c.departmentId === dept,
+                  ).length,
+                )) *
                 100,
               1,
             ) + "%"
@@ -283,6 +322,7 @@ export function TeamPage() {
       >
         <DataTable
           data={rows}
+          exportRowsRef={exportRowsRef}
           columns={columns}
           onRow={(r) => setSelected(r.id)}
           searchPlaceholder="Search employees…"
@@ -352,20 +392,30 @@ export function TeamPage() {
             <DataTable
               data={selectedCases}
               columns={caseColumns}
-              onRow={(c) => openCase(c.id)}
+              onRow={can(s, "cases") ? (c) => openCase(c.id) : undefined}
             />
           ) : tab === "Performance History" ? (
             <>
               <div className="metric-grid three">
-                <Metric label="Resolved" value={detail.resolved} />
+                <Metric
+                  label="Resolved"
+                  value={selectedMetrics?.resolved || 0}
+                  detail={scope.from ? "Selected reporting period" : "All time"}
+                />
                 <Metric
                   label="Avg. Resolution"
-                  value={number(detail.average, 1) + "d"}
+                  value={
+                    selectedMetrics?.averageDays == null
+                      ? "N/A"
+                      : number(selectedMetrics.averageDays, 1) + "d"
+                  }
                 />
                 <Metric
                   label="SLA Compliance"
                   value={
-                    detail.sla === null ? "N/A" : number(detail.sla, 1) + "%"
+                    selectedMetrics?.slaRate == null
+                      ? "N/A"
+                      : number(selectedMetrics.slaRate, 1) + "%"
                   }
                 />
               </div>
@@ -530,7 +580,7 @@ export function ForecastPage() {
   const [dept, setDept] = useState("");
   const [category, setCategory] = useState("");
   const [inputs, setInputs] = useState<CapacityInputs>({
-    ...CAPACITY_DEFAULTS,
+    ...staffingInputs(s, now),
   });
   const [scenarioName, setScenarioName] = useState("");
   const [historyDays, setHistoryDays] = useState(90);
@@ -545,9 +595,11 @@ export function ForecastPage() {
     /* Invalid edits are explained inline until corrected. */
   }
   const historical = fc.history.slice(-historyDays);
+  const previousWindow = historical.slice(-window * 2, -window);
   const previousAverage =
-    historical.slice(-window * 2, -window).reduce((a, d) => a + d.actual, 0) /
-    window;
+    previousWindow.length === window
+      ? previousWindow.reduce((a, d) => a + d.actual, 0) / window
+      : null;
   const change = previousAverage
     ? ((fc.average - previousAverage) / previousAverage) * 100
     : null;
@@ -563,6 +615,11 @@ export function ForecastPage() {
       Forecast: d.predicted,
     })),
   ];
+  const staff = availableStaff(s, dept);
+  const actualCapacity = staff.reduce(
+    (sum, employee) => sum + employee.capacity,
+    0,
+  );
   const fields: {
     key: keyof CapacityInputs;
     label: string;
@@ -583,7 +640,7 @@ export function ForecastPage() {
     },
     { key: "hours", label: "Scheduled working hours", max: 24 },
     { key: "productive", label: "Productive time (%)", max: 100 },
-    { key: "employees", label: "Available employees" },
+    { key: "employees", label: "Scenario employees" },
     { key: "utilization", label: "Maximum target utilization (%)", max: 100 },
   ];
   const futureRows = fc.future.map((d) => ({
@@ -593,11 +650,11 @@ export function ForecastPage() {
     actual: "—",
     error: "—",
   }));
+  const exportForecastRef = useRef<(() => typeof futureRows) | null>(null);
   return (
     <>
       <Header
-        eyebrow="Operations / Forecasting & Capacity"
-        title="Plan for what comes next"
+        title="Forecasting & Capacity"
         description="Turn historical case volumes into practical staffing decisions."
         actions={
           <Btn
@@ -605,7 +662,7 @@ export function ForecastPage() {
               tab === "Case Volume Forecasting"
                 ? exportCSV(
                     "casetrack-forecast",
-                    futureRows.map((r) => ({
+                    (exportForecastRef.current?.() || futureRows).map((r) => ({
                       Date: r.date,
                       "Expected incoming": Number(r.expected.toFixed(2)),
                       Actual: r.actual,
@@ -635,6 +692,11 @@ export function ForecastPage() {
         value={tab}
         onChange={setTab}
       />
+      <div className="notice-strip blue">
+        Current configured capacity: {staff.length} available active agents;{" "}
+        {actualCapacity} cases/day. Staffing scenarios are hypothetical and
+        never edit employee records.
+      </div>
       {tab === "Case Volume Forecasting" ? (
         <>
           <div className="forecast-filters">
@@ -710,7 +772,11 @@ export function ForecastPage() {
                   ? "N/A"
                   : (change >= 0 ? "+" : "") + number(change, 1) + "%"
               }
-              detail="vs. preceding historical window"
+              detail={
+                previousWindow.length === window
+                  ? "vs. preceding historical window"
+                  : "Insufficient history for comparison"
+              }
             />
             <Metric
               label="Current Case Backlog"
@@ -781,6 +847,7 @@ export function ForecastPage() {
           >
             <DataTable
               data={futureRows}
+              exportRowsRef={exportForecastRef}
               columns={[
                 {
                   key: "date",
@@ -802,8 +869,8 @@ export function ForecastPage() {
         <>
           <div className="capacity-layout">
             <Panel
-              title="Staffing assumptions"
-              subtitle="Change any input to recalculate immediately"
+              title="Scenario assumptions"
+              subtitle="Hypothetical inputs; initialized from current operations"
             >
               <div className="form-grid">
                 {fields.map((f) => (
@@ -832,7 +899,14 @@ export function ForecastPage() {
                   </Field>
                 ))}
               </div>
-              <div className="row mt">
+              <div className="row wrap mt">
+                <Btn
+                  onClick={() =>
+                    setInputs(staffingInputs(s, now, dept, category))
+                  }
+                >
+                  Use current configuration
+                </Btn>
                 <Btn onClick={() => setInputs({ ...CAPACITY_DEFAULTS })}>
                   Restore example
                 </Btn>
@@ -1023,57 +1097,5 @@ export function ForecastPage() {
         </>
       )}
     </>
-  );
-}
-
-function EmployeeAvailability({
-  employee,
-}: {
-  employee: import("@/lib/types").Employee;
-}) {
-  const { commit } = useData();
-  const [v, setV] = useState({
-    availability: employee.availability,
-    capacity: employee.capacity,
-    schedule: employee.schedule,
-  });
-  return (
-    <form
-      className="form-stack"
-      onSubmit={(e) => {
-        e.preventDefault();
-        commit({ type: "employee.update", id: employee.id, patch: v });
-      }}
-    >
-      <Field label="Update availability">
-        <Select
-          value={v.availability}
-          onChange={(availability) =>
-            setV({ ...v, availability: availability as typeof v.availability })
-          }
-          options={["Available", "Busy", "On Leave"]}
-          placeholder=""
-        />
-      </Field>
-      <Field label="Daily case capacity">
-        <input
-          className="input"
-          type="number"
-          min={1}
-          value={v.capacity}
-          onChange={(e) => setV({ ...v, capacity: Number(e.target.value) })}
-        />
-      </Field>
-      <Field label="Availability schedule">
-        <input
-          className="input"
-          value={v.schedule}
-          onChange={(e) => setV({ ...v, schedule: e.target.value })}
-        />
-      </Field>
-      <Btn type="submit" variant="primary">
-        Save availability
-      </Btn>
-    </form>
   );
 }

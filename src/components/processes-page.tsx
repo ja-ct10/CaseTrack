@@ -27,8 +27,7 @@ export function ProcessesPage() {
   return (
     <>
       <Header
-        eyebrow="Automation & Insights / Process Documentation"
-        title="Make better ways of working visible"
+        title="Process Documentation"
         description="Document today’s process, identify the gaps, and track meaningful improvements."
         actions={
           can(s, "processes", "Create") && (
@@ -229,7 +228,11 @@ function ProcessEditor({
   const { state: s, commit } = useData();
   const [v, setV] = useState(value);
   const [tab, setTab] = useState("Overview");
-  const editable = can(s, "processes", "Edit");
+  const editable = can(
+    s,
+    "processes",
+    s.processes.some((p) => p.id === value.id) ? "Edit" : "Create",
+  );
   const patch = (p: Partial<ProcessDoc>) => setV({ ...v, ...p });
   const patchImprovement = (id: string, p: Partial<Improvement>) =>
     patch({

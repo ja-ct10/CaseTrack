@@ -1,6 +1,13 @@
 import type { SlaPolicy } from "./types";
 export const TZ = "Asia/Manila";
 export const DAY = 86400000;
+export function validRange(from: string, to: string) {
+  const validDay = (day: string) =>
+    /^\d{4}-\d{2}-\d{2}$/.test(day) &&
+    Number.isFinite(Date.parse(day)) &&
+    new Date(day).toISOString().slice(0, 10) === day;
+  return validDay(from) && validDay(to) && from <= to;
+}
 export const iso = (date: Date | number | string = Date.now()) =>
   new Date(date).toISOString();
 const dayFormatter = new Intl.DateTimeFormat("en-CA", {
