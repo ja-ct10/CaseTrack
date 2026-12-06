@@ -348,10 +348,13 @@ function ReadyWorkspace({ children }: { children: React.ReactNode }) {
             <strong>{nav?.name || "Not found"}</strong>
           </div>
           <div className="topbar-controls">
-            <button className="global-search" onClick={() => setSearch(true)}>
+            <button
+              className="global-search"
+              aria-label="Search anything…"
+              onClick={() => setSearch(true)}
+            >
               <Search size={16} />
               <span>Search anything…</span>
-              <kbd>⌘ K</kbd>
             </button>
             <span className="demo-pill">
               <i />

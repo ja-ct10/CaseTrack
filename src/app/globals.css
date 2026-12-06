@@ -285,13 +285,16 @@ input[type="checkbox"] {
 .nav-group {
   margin-bottom: 18px;
 }
-.nav-group-label {
-  font-size: 8px;
+.nav-group-label,
+.settings-nav-heading {
+  font-size: 9px;
   letter-spacing: 1.15px;
   text-transform: uppercase;
   color: #8d99ac;
   font-weight: 600;
-  padding: 0 12px;
+  padding-inline: 12px;
+}
+.nav-group-label {
   margin-bottom: 7px;
 }
 .nav-item {
@@ -429,17 +432,6 @@ input[type="checkbox"] {
   background: var(--background);
   color: #8b98ac;
   font-size: 10px;
-}
-.global-search > span {
-  flex: 1;
-}
-.global-search kbd {
-  font-family: inherit;
-  font-size: 8px;
-  border: 1px solid var(--border);
-  padding: 1px 4px;
-  border-radius: 3px;
-  background: var(--card);
 }
 .demo-pill {
   display: flex;
@@ -2164,10 +2156,6 @@ tbody > tr:last-child > td {
 }
 .settings-nav-heading {
   margin-bottom: 3px;
-  padding-inline: 12px;
-  color: var(--muted-foreground);
-  font-size: 10px;
-  font-weight: 600;
 }
 .settings-nav-items {
   display: grid;
@@ -2688,12 +2676,12 @@ tbody > tr:last-child > td {
   }
   .global-search {
     width: 29px;
+    justify-content: center;
     background: none;
     border: 0;
     padding: 5px;
   }
-  .global-search span,
-  .global-search kbd,
+  .global-search > span,
   .profile-trigger > div,
   .profile-trigger > svg,
   .topbar-separator {
@@ -3035,9 +3023,6 @@ tbody > tr:last-child > td {
 /* Operational typography: compact spacing with legible labels at laptop scale. */
 .nav-item {
   font-size: 12px;
-}
-.nav-group-label {
-  font-size: 9px;
 }
 .brand-copy > span {
   font-size: 7px;

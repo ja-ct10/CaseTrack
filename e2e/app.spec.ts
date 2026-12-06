@@ -13,6 +13,8 @@ test("Settings groups stay readable and switch panels on laptop, tablet, and mob
 }) => {
   await ready(page, "/settings");
   const nav = page.getByRole("navigation", { name: "Settings sections" });
+  const headings = nav.getByRole("heading");
+  const sidebarHeading = page.locator(".nav-group-label").first();
   const panel = page.locator(".settings-layout > .panel");
   const groups: [string, string[]][] = [
     ["General", ["General Settings", "Profile Settings"]],
@@ -34,8 +36,9 @@ test("Settings groups stay readable and switch panels on laptop, tablet, and mob
     ],
   ];
 
-  await expect(nav.getByRole("heading")).toHaveText(
-    groups.map(([name]) => name),
+  await expect(headings).toHaveText(groups.map(([name]) => name));
+  expect(await headings.allInnerTexts()).toEqual(
+    groups.map(([name]) => name.toUpperCase()),
   );
   for (const [index, [name, sections]] of groups.entries()) {
     const group = nav.getByRole("group", { name, exact: true });
@@ -56,6 +59,9 @@ test("Settings groups stay readable and switch panels on laptop, tablet, and mob
   await expect(
     panel.getByRole("heading", { name: "Profile Settings" }),
   ).toBeVisible();
+  await expect(profile).toHaveCSS("background-color", "rgb(237, 242, 255)");
+  await general.hover();
+  await expect(general).toHaveCSS("background-color", "rgb(237, 242, 255)");
 
   for (const width of [1366, 820, 390, 320]) {
     await page.setViewportSize({ width, height: 768 });
@@ -73,6 +79,19 @@ test("Settings groups stay readable and switch panels on laptop, tablet, and mob
       if (theme === "dark")
         await expect(page.locator("html")).toHaveClass(/dark/);
       else await expect(page.locator("html")).not.toHaveClass(/dark/);
+      const sidebarStyles = await sidebarHeading.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return {
+          "font-size": style.fontSize,
+          "font-weight": style.fontWeight,
+          "letter-spacing": style.letterSpacing,
+          color: style.color,
+          "padding-inline-start": style.paddingInlineStart,
+        };
+      });
+      for (const [property, value] of Object.entries(sidebarStyles)) {
+        await expect(headings.first()).toHaveCSS(property, value);
+      }
       await expect(nav).toHaveCSS(`${divider}-width`, "1px");
       if (theme === "dark")
         await expect(nav).not.toHaveCSS(`${divider}-color`, lightColor);
@@ -123,6 +142,47 @@ test("Settings groups stay readable and switch panels on laptop, tablet, and mob
         ).toBeLessThanOrEqual(width);
       }
     }
+  }
+});
+
+test("global search opens from the responsive button and both shortcuts", async ({
+  page,
+}) => {
+  await ready(page);
+  const search = page.getByRole("button", {
+    name: "Search anything…",
+    exact: true,
+  });
+  const dialog = page.getByRole("dialog", { name: "Search your workspace" });
+  const query = dialog.getByRole("textbox", { name: "Global search" });
+  const close = dialog.getByRole("button", { name: "Close", exact: true });
+
+  for (const [width, searchWidth] of [
+    [1366, 234],
+    [820, 170],
+    [390, 29],
+  ]) {
+    await page.setViewportSize({ width, height: 768 });
+    await expect(search).toHaveCSS("width", `${searchWidth}px`);
+    await expect(search.locator("svg")).toBeVisible();
+    await expect(search.locator("kbd")).toHaveCount(0);
+    if (width >= 768)
+      await expect(search.getByText("Search anything…")).toBeVisible();
+    else await expect(search.getByText("Search anything…")).toBeHidden();
+    await search.click();
+    await query.fill("Settings");
+    await expect(
+      dialog.getByRole("button", { name: "Settings", exact: true }),
+    ).toBeVisible();
+    await close.click();
+    await expect(dialog).toBeHidden();
+  }
+
+  for (const shortcut of ["Control+k", "Meta+k"]) {
+    await page.keyboard.press(shortcut);
+    await expect(query).toBeFocused();
+    await close.click();
+    await expect(dialog).toBeHidden();
   }
 });
 
