@@ -2141,28 +2141,52 @@ tbody > tr:last-child > td {
   border-top: 1px solid var(--border);
 }
 .settings-layout {
+  --settings-divider-gap: 12px;
+  --settings-divider-color: color-mix(
+    in srgb,
+    var(--border) 75%,
+    var(--muted-foreground)
+  );
   display: grid;
-  grid-template-columns: 210px minmax(0, 1fr);
-  gap: 22px;
+  grid-template-columns: 222px minmax(0, 1fr);
+  gap: var(--settings-divider-gap);
   align-items: start;
 }
 .settings-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  min-width: 0;
+  padding-inline-end: var(--settings-divider-gap);
+  border-inline-end: 1px solid var(--settings-divider-color);
 }
-.settings-nav > button {
-  padding: 10px 12px;
-  border-radius: 6px;
+.settings-nav-group + .settings-nav-group {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.settings-nav-heading {
+  margin-bottom: 3px;
+  padding-inline: 12px;
+  color: var(--muted-foreground);
   font-size: 10px;
+  font-weight: 600;
+}
+.settings-nav-items {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.settings-nav-items > button {
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
   color: var(--muted-foreground);
 }
-.settings-nav > button.active {
+.settings-nav-items > button.active {
   background: var(--accent);
   color: var(--primary);
   font-weight: 600;
 }
-.settings-nav > button:hover {
+.settings-nav-items > button:hover {
   background: var(--accent);
 }
 .settings-layout > .panel {
@@ -2584,7 +2608,7 @@ tbody > tr:last-child > td {
     grid-template-columns: 1fr;
   }
   .settings-layout {
-    grid-template-columns: 180px minmax(0, 1fr);
+    grid-template-columns: 192px minmax(0, 1fr);
   }
   .forecast-filters {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -2742,8 +2766,7 @@ tbody > tr:last-child > td {
   .two-col,
   .directory-grid,
   .capacity-layout,
-  .report-layout,
-  .settings-layout {
+  .report-layout {
     display: grid;
     grid-template-columns: 1fr;
     gap: 0;
@@ -2878,17 +2901,25 @@ tbody > tr:last-child > td {
   .report-metrics strong {
     font-size: 18px;
   }
-  .settings-nav {
-    flex-direction: row;
-    overflow-x: auto;
-    margin-bottom: 17px;
-    padding-bottom: 5px;
-    gap: 5px;
+  .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .settings-nav > button {
-    white-space: nowrap;
-    font-size: 9px;
-    padding: 8px 10px;
+  .settings-nav {
+    padding-inline-end: 0;
+    padding-block-end: var(--settings-divider-gap);
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--settings-divider-color);
+  }
+  .settings-nav-items {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .settings-nav-items > button:only-child {
+    grid-column: 1 / -1;
+  }
+  .settings-nav-items > button {
+    font-size: 11px;
+    padding: 6px 10px;
     background: var(--card);
     border: 1px solid var(--border);
   }
@@ -3165,9 +3196,6 @@ th {
 .workload-agent .text-xs {
   font-size: 9px;
 }
-.settings-nav > button {
-  font-size: 12px;
-}
 .notice-strip {
   font-size: 11px;
 }
@@ -3242,9 +3270,6 @@ th {
   .app-footer,
   .saved-mark {
     font-size: 8px;
-  }
-  .settings-nav > button {
-    font-size: 11px;
   }
 }
 

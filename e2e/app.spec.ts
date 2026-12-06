@@ -8,6 +8,124 @@ async function ready(
   await expect(page.locator(".page-content h1")).toBeVisible();
 }
 
+test("Settings groups stay readable and switch panels on laptop, tablet, and mobile", async ({
+  page,
+}) => {
+  await ready(page, "/settings");
+  const nav = page.getByRole("navigation", { name: "Settings sections" });
+  const panel = page.locator(".settings-layout > .panel");
+  const groups: [string, string[]][] = [
+    ["General", ["General Settings", "Profile Settings"]],
+    ["Organization", ["Departments and Partner Offices"]],
+    [
+      "Case Configuration",
+      [
+        "Case Categories",
+        "Case Priorities",
+        "Case Statuses",
+        "Case Sources",
+        "SLA Policies",
+      ],
+    ],
+    ["Operational Configuration", ["Working Hours", "Workload Configuration"]],
+    [
+      "Preferences",
+      ["Notification Preferences", "Report Configuration", "Appearance"],
+    ],
+  ];
+
+  await expect(nav.getByRole("heading")).toHaveText(
+    groups.map(([name]) => name),
+  );
+  for (const [index, [name, sections]] of groups.entries()) {
+    const group = nav.getByRole("group", { name, exact: true });
+    await expect(group.getByRole("button")).toHaveText(sections);
+    if (index > 0) await expect(group).toHaveCSS("border-top-width", "1px");
+  }
+  await expect(nav.getByRole("button", { name: "Audit Logs" })).toHaveCount(0);
+  await expect(page.getByPlaceholder("Search audit history…")).toHaveCount(0);
+
+  const general = nav.getByRole("button", { name: "General Settings" });
+  const profile = nav.getByRole("button", { name: "Profile Settings" });
+  await expect(general).toHaveAttribute("aria-current", "true");
+  await general.focus();
+  await page.keyboard.press("Tab");
+  await expect(profile).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(profile).toHaveAttribute("aria-current", "true");
+  await expect(
+    panel.getByRole("heading", { name: "Profile Settings" }),
+  ).toBeVisible();
+
+  for (const width of [1366, 820, 390, 320]) {
+    await page.setViewportSize({ width, height: 768 });
+    const mobile = width < 768;
+    const divider = mobile ? "border-bottom" : "border-right";
+    const lightColor = await nav.evaluate(
+      (element, property) =>
+        getComputedStyle(element).getPropertyValue(property),
+      `${divider}-color`,
+    );
+    for (const theme of ["dark", "light"]) {
+      await page
+        .getByRole("button", { name: `Switch to ${theme} mode` })
+        .click();
+      if (theme === "dark")
+        await expect(page.locator("html")).toHaveClass(/dark/);
+      else await expect(page.locator("html")).not.toHaveClass(/dark/);
+      await expect(nav).toHaveCSS(`${divider}-width`, "1px");
+      if (theme === "dark")
+        await expect(nav).not.toHaveCSS(`${divider}-color`, lightColor);
+      await expect(nav).toHaveCSS(
+        mobile ? "border-right-width" : "border-bottom-width",
+        "0px",
+      );
+      const navBounds = (await nav.boundingBox())!;
+      const panelBounds = (await panel.boundingBox())!;
+      expect(
+        mobile
+          ? panelBounds.y - navBounds.y - navBounds.height
+          : panelBounds.x - navBounds.x - navBounds.width,
+      ).toBeCloseTo(12, 0);
+      expect(
+        await nav.evaluate(
+          (element) => element.scrollWidth <= element.clientWidth,
+        ),
+      ).toBe(true);
+      const labelsFit = await nav.getByRole("button").evaluateAll((buttons) =>
+        buttons.every((button) => {
+          const text = document.createRange();
+          text.selectNodeContents(button);
+          const label = text.getBoundingClientRect();
+          const bounds = button.getBoundingClientRect();
+          return (
+            label.left >= bounds.left &&
+            label.right <= bounds.right &&
+            label.top >= bounds.top &&
+            label.bottom <= bounds.bottom
+          );
+        }),
+      );
+      expect(labelsFit).toBe(true);
+    }
+
+    if (mobile) {
+      for (const section of groups.flatMap(([, sections]) => sections)) {
+        const button = nav.getByRole("button", { name: section, exact: true });
+        await button.click();
+        await expect(button).toHaveAttribute("aria-current", "true");
+        await expect(
+          panel.getByRole("heading", { name: section, exact: true }),
+        ).toBeVisible();
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth),
+          section,
+        ).toBeLessThanOrEqual(width);
+      }
+    }
+  }
+});
+
 async function expectCircularAvatars(avatars: Locator) {
   const measure = () =>
     avatars.evaluateAll((elements) =>

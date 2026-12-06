@@ -69,6 +69,59 @@ async function seed(page: Page, state: AppState) {
   }, state);
 }
 
+test("Settings honors Manage permission and still records administrative changes", async ({
+  page,
+}) => {
+  const state = makeSeed();
+  state.currentUserId = "u2";
+  state.permissions["CCR Supervisor"].settings = ["View"];
+  await seed(page, state);
+  await page.goto("/settings");
+
+  const nav = page.getByRole("navigation", { name: "Settings sections" });
+  const organization = page.getByRole("textbox", {
+    name: "Organization / department name",
+  });
+  const saveSettings = page.getByRole("button", {
+    name: "Save settings",
+    exact: true,
+  });
+  await expect(organization).toBeDisabled();
+  await expect(saveSettings).toBeDisabled();
+  await nav.getByRole("button", { name: "SLA Policies" }).click();
+  await expect(page.getByRole("button", { name: "New policy" })).toBeDisabled();
+
+  const profile = nav.getByRole("button", { name: "Profile Settings" });
+  await profile.click();
+  const name = page.getByRole("textbox", { name: "Full name" });
+  await name.fill("Settings Test Supervisor");
+  await page.getByRole("button", { name: "Save profile" }).click();
+  await nav.getByRole("button", { name: "Appearance" }).click();
+  await page
+    .getByRole("button", { name: "Dark Comfortable in low light" })
+    .click();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await profile.click();
+  await expect(name).toHaveValue("Settings Test Supervisor");
+
+  await switchRole(page, "Administrator");
+  await nav.getByRole("button", { name: "General Settings" }).click();
+  await expect(saveSettings).toBeEnabled();
+  await organization.fill("Settings Test Office");
+  await saveSettings.click();
+  await page.reload();
+  await expect(organization).toHaveValue("Settings Test Office");
+  const audit = await page.evaluate(() => {
+    const saved: AppState = JSON.parse(
+      localStorage.getItem("casetrack.demo.v1")!,
+    );
+    return saved.audit;
+  });
+  expect(audit[0]).toMatchObject({ text: "settings · save" });
+  expect(audit[1]).toMatchObject({ text: "profile · update" });
+  expect(audit.slice(2)).toEqual(state.audit);
+});
+
 test("all five roles show only authorized modules and groups in every sidebar layout and search", async ({
   page,
 }) => {

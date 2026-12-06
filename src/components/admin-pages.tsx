@@ -14,13 +14,7 @@ import {
 } from "lucide-react";
 import { useData } from "@/lib/store";
 import { uid } from "@/lib/engine";
-import {
-  can,
-  currentUser,
-  departmentName,
-  employeeName,
-} from "@/lib/selectors";
-import { dateTime } from "@/lib/dates";
+import { can, currentUser, departmentName } from "@/lib/selectors";
 import {
   MODULES,
   PERMISSIONS,
@@ -341,26 +335,50 @@ function UserForm({
     </Modal>
   );
 }
-const SECTIONS = [
-  "General Settings",
-  "Profile Settings",
-  "Departments and Partner Offices",
-  "Case Categories",
-  "Case Priorities",
-  "Case Statuses",
-  "Case Sources",
-  "SLA Policies",
-  "Working Hours",
-  "Workload Configuration",
-  "Notification Preferences",
-  "Report Configuration",
-  "Appearance",
-  "Audit Logs",
-];
+const SETTINGS_GROUPS = [
+  {
+    id: "general",
+    label: "General",
+    sections: ["General Settings", "Profile Settings"],
+  },
+  {
+    id: "organization",
+    label: "Organization",
+    sections: ["Departments and Partner Offices"],
+  },
+  {
+    id: "case-configuration",
+    label: "Case Configuration",
+    sections: [
+      "Case Categories",
+      "Case Priorities",
+      "Case Statuses",
+      "Case Sources",
+      "SLA Policies",
+    ],
+  },
+  {
+    id: "operational-configuration",
+    label: "Operational Configuration",
+    sections: ["Working Hours", "Workload Configuration"],
+  },
+  {
+    id: "preferences",
+    label: "Preferences",
+    sections: [
+      "Notification Preferences",
+      "Report Configuration",
+      "Appearance",
+    ],
+  },
+] as const;
+
+type SettingsSection = (typeof SETTINGS_GROUPS)[number]["sections"][number];
+
 export function SettingsPage() {
   const app = useData();
   const { state: s, commit, reset, recover } = app;
-  const [section, setSection] = useState("General Settings");
+  const [section, setSection] = useState<SettingsSection>("General Settings");
   const [draft, setDraft] = useState<Settings>(structuredClone(s.settings));
   const [resetting, setResetting] = useState(false);
   const [policy, setPolicy] = useState<SlaPolicy | null>(null);
@@ -378,14 +396,30 @@ export function SettingsPage() {
       />
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="Settings sections">
-          {SECTIONS.map((item) => (
-            <button
-              key={item}
-              className={section === item ? "active" : ""}
-              onClick={() => setSection(item)}
+          {SETTINGS_GROUPS.map(({ id, label, sections }) => (
+            <div
+              key={id}
+              className="settings-nav-group"
+              role="group"
+              aria-labelledby={`settings-group-${id}`}
             >
-              {item}
-            </button>
+              <h2 className="settings-nav-heading" id={`settings-group-${id}`}>
+                {label}
+              </h2>
+              <div className="settings-nav-items">
+                {sections.map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    className={section === item ? "active" : ""}
+                    aria-current={section === item ? "true" : undefined}
+                    onClick={() => setSection(item)}
+                  >
+                    {item}
+                  </button>
+                ))}
+              </div>
+            </div>
           ))}
         </nav>
         <Panel title={section}>
@@ -393,9 +427,7 @@ export function SettingsPage() {
             className="settings-fields"
             disabled={
               !can(s, "settings", "Manage") &&
-              !["Profile Settings", "Appearance", "Audit Logs"].includes(
-                section,
-              )
+              !["Profile Settings", "Appearance"].includes(section)
             }
           >
             {section === "General Settings" && (
@@ -854,25 +886,6 @@ export function SettingsPage() {
                   <span>Comfortable in low light</span>
                 </button>
               </div>
-            )}
-            {section === "Audit Logs" && (
-              <DataTable
-                data={s.audit}
-                columns={[
-                  {
-                    key: "at",
-                    label: "Date / time",
-                    render: (a) => dateTime(a.at),
-                  },
-                  {
-                    key: "by",
-                    label: "Employee",
-                    value: (a) => employeeName(s, a.by),
-                  },
-                  { key: "text", label: "Activity" },
-                ]}
-                searchPlaceholder="Search audit history…"
-              />
             )}
           </fieldset>
         </Panel>
