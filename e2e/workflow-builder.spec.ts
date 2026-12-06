@@ -3,6 +3,167 @@ import { makeSeed } from "../src/lib/seed";
 
 const WORKFLOW_STORAGE = "casetrack.demo.v1";
 
+for (const width of [320, 360, 375, 390, 414, 768, 1024, 1366, 1920]) {
+  const compact = width < 1170;
+  test.describe(`builder at ${width}px`, () => {
+    test.use({ viewport: { width, height: 642 }, hasTouch: compact });
+
+    test("fits the controls, graph and library on both routes", async ({
+      page,
+    }) => {
+      const longName = "Workflow " + "LongUnbrokenName".repeat(6);
+      const state = makeSeed();
+      state.workflows[0].name = longName;
+      await page.addInitScript(
+        ({ key, initial }) => {
+          if (!localStorage.getItem(key))
+            localStorage.setItem(key, JSON.stringify(initial));
+        },
+        { key: WORKFLOW_STORAGE, initial: state },
+      );
+
+      for (const [route, name] of [
+        ["/workflows/new", "New workflow"],
+        ["/workflows/w1/edit", longName],
+      ]) {
+        await page.goto(route);
+        const heading = page.getByRole("heading", { name, exact: true });
+        await expect(heading).toBeVisible();
+        const back = page.getByRole("button", {
+          name: "Back to Workflows",
+          exact: true,
+        });
+        await expect(back).toHaveText("");
+        await expect(back.locator("svg")).toBeVisible();
+        await expect(back).toHaveCSS("width", compact ? "44px" : "32px");
+        const viewport = page.getByLabel("Scrollable workflow graph");
+        await expect(page.getByLabel("Canvas zoom")).toHaveText("100%");
+        await expect(
+          page.getByRole("region", { name: "TRUE branch" }),
+        ).toBeVisible();
+        await expect(
+          page.getByRole("region", { name: "FALSE branch" }),
+        ).toBeVisible();
+        expect(
+          await viewport.evaluate(
+            (element) => element.scrollWidth - element.clientWidth,
+          ),
+        ).toBeLessThanOrEqual(1);
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBeLessThanOrEqual(width);
+        const verifyButton = page.getByRole("button", {
+          name: "Validate",
+          exact: true,
+        });
+        const saveButton = page.getByRole("button", {
+          name: "Save workflow",
+          exact: true,
+        });
+        const validateBox = (await verifyButton.boundingBox())!;
+        const saveBox = (await saveButton.boundingBox())!;
+        expect(validateBox.x + validateBox.width).toBeLessThan(saveBox.x);
+        expect(saveBox.x + saveBox.width).toBeLessThanOrEqual(width);
+        const zoom = (await page
+          .getByRole("group", { name: "Canvas controls" })
+          .boundingBox())!;
+        const canvas = (await viewport.boundingBox())!;
+        expect(
+          Math.abs(zoom.x + zoom.width / 2 - (canvas.x + canvas.width / 2)),
+        ).toBeLessThan(2);
+
+        const details = page.getByRole("button", {
+          name: "Workflow details",
+          exact: true,
+        });
+        if (compact) {
+          expect(zoom.y).toBeGreaterThanOrEqual(canvas.y + canvas.height - 1);
+          const builder = page.getByRole("button", {
+            name: "Builder",
+            exact: true,
+          });
+          const add = page.getByRole("button", {
+            name: "Add steps",
+            exact: true,
+          });
+          const undo = page.getByRole("button", { name: "Undo", exact: true });
+          const redo = page.getByRole("button", { name: "Redo", exact: true });
+          await expect(
+            page.getByText("Tap each step to configure it.", { exact: false }),
+          ).toBeVisible();
+          const [builderBox, detailsBox, undoBox, redoBox, addBox] =
+            await Promise.all(
+              [builder, details, undo, redo, add].map((button) =>
+                button.boundingBox(),
+              ),
+            );
+          expect(validateBox.height).toBeGreaterThanOrEqual(44);
+          expect(saveBox.width).toBeCloseTo(validateBox.width, 0);
+          expect(saveBox.y).toBe(validateBox.y);
+          expect(builderBox!.x + builderBox!.width).toBeLessThan(detailsBox!.x);
+          expect(builderBox!.y + builderBox!.height).toBeLessThan(undoBox!.y);
+          expect(undoBox!.x + undoBox!.width).toBeLessThan(redoBox!.x);
+          expect(undoBox!.y + undoBox!.height).toBeLessThan(addBox!.y);
+          await builder.tap();
+          await expect(viewport).toBeFocused();
+          await details.tap();
+          await expect(
+            page.getByRole("dialog", { name: "Workflow details" }),
+          ).toBeVisible();
+          await page.keyboard.press("Escape");
+          await add.tap();
+        } else {
+          await expect(
+            page.getByRole("complementary", { name: "Step configuration" }),
+          ).toBeVisible();
+          await expect(
+            page.getByRole("button", { name: "Add steps", exact: true }),
+          ).toHaveCount(0);
+        }
+        const library = page.getByRole(compact ? "dialog" : "complementary", {
+          name: "Step library",
+        });
+        const search = library.getByRole("searchbox", { name: "Search steps" });
+        const categories = library.getByRole("group", {
+          name: "Step categories",
+        });
+        await expect(categories).toBeVisible();
+        const tabs = await categories
+          .getByRole("button")
+          .evaluateAll((buttons) =>
+            buttons.map((button) => {
+              const range = document.createRange();
+              range.selectNodeContents(button);
+              const label = range.getBoundingClientRect();
+              const bounds = button.getBoundingClientRect();
+              return {
+                width: bounds.width,
+                labelInset: Math.min(
+                  label.left - bounds.left,
+                  bounds.right - label.right,
+                ),
+              };
+            }),
+          );
+        expect(tabs).toHaveLength(3);
+        for (const tab of tabs) {
+          expect(Math.abs(tab.width - tabs[0].width)).toBeLessThan(1);
+          expect(tab.labelInset).toBeGreaterThanOrEqual(4);
+        }
+        await categories.getByRole("button", { name: "Actions" }).click();
+        const lastCard = library.getByRole("button", {
+          name: "Generate operational report",
+        });
+        await lastCard.scrollIntoViewIfNeeded();
+        await expect(lastCard).toBeInViewport();
+        await expect(lastCard).toHaveAttribute("draggable", String(!compact));
+        await expect(search).toBeInViewport();
+        await expect(categories).toBeInViewport();
+      }
+    });
+  });
+}
+
 test("drag, reorder, duplicate, undo, redo and zoom on the workflow canvas", async ({
   page,
 }, testInfo) => {
@@ -348,23 +509,46 @@ test.describe("touch-capable builder", () => {
         page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
       )
       .toBe(true);
+    const yes = page.getByRole("region", { name: "TRUE branch" });
     const no = page.getByRole("region", { name: "FALSE branch" });
-    await no.getByRole("button", { name: "Add action to FALSE" }).tap();
-    await page
-      .getByRole("dialog", { name: "Step library" })
-      .getByRole("button", { name: "Notify assigned employee" })
-      .click();
+    const library = page.getByRole("dialog", { name: "Step library" });
     const drawer = page.getByRole("dialog", { name: "Action configuration" });
+    await page.getByRole("button", { name: "Add steps" }).tap();
+    await library.getByRole("button", { name: "Actions", exact: true }).tap();
+    await library.getByRole("button", { name: "Change case priority" }).tap();
+    await library.getByRole("button", { name: "Add to TRUE" }).tap();
+    await drawer.getByLabel("Priority").selectOption("Critical");
+    await page.keyboard.press("Escape");
+    await yes
+      .getByRole("button", { name: /action change case priority/i })
+      .tap();
+    await expect(drawer.getByLabel("Priority")).toHaveValue("Critical");
+    await page.keyboard.press("Escape");
+
+    await no.getByRole("button", { name: "Add action to FALSE" }).tap();
+    await library
+      .getByRole("button", { name: "Notify assigned employee" })
+      .tap();
     await drawer
       .getByLabel("Notification message")
       .fill("Check the assigned case");
     await drawer.getByRole("button", { name: "Duplicate" }).click();
-    await expect(drawer.getByRole("button", { name: "Move up" })).toBeEnabled();
+    await drawer.getByRole("button", { name: "Move up" }).tap();
+    await expect(
+      drawer.getByRole("button", { name: "Move up" }),
+    ).toBeDisabled();
     await page.keyboard.press("Escape");
     await expect(no.locator(".workflow-node-card")).toHaveCount(2);
     await expect(
       page.getByRole("button", { name: "Save workflow" }),
     ).toBeVisible();
+    const zoom = page.getByLabel("Canvas zoom");
+    await page.getByRole("button", { name: "Zoom in", exact: true }).tap();
+    await expect(zoom).toHaveText("110%");
+    await page.getByRole("button", { name: "Fit workflow to view" }).tap();
+    await expect(zoom).not.toHaveText("110%");
+    await page.getByRole("button", { name: "Reset and center canvas" }).tap();
+    await expect(zoom).toHaveText("100%");
     await page.screenshot({
       path: testInfo.outputPath("workflow-builder-mobile-dark.png"),
     });

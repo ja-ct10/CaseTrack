@@ -131,6 +131,7 @@ export function ReportsPage() {
         actions={
           can(s, "reports", "Manage") && (
             <Btn
+              variant="primary"
               onClick={() => {
                 setTab("Report Schedules");
                 setSchedule({

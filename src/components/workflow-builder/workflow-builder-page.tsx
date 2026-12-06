@@ -1,6 +1,12 @@
 "use client";
 
-import { useState, useSyncExternalStore, type DragEvent } from "react";
+import {
+  useCallback,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type DragEvent,
+} from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -8,6 +14,7 @@ import {
   CheckCircle2,
   PanelLeft,
   PanelRight,
+  Plus,
   Redo2,
   Save,
   Settings2,
@@ -47,10 +54,20 @@ import {
 import { useWorkflowDraftGuard } from "./workflow-navigation";
 
 const desktopMedia = "(min-width: 1170px)";
-function subscribeDesktop(listener: () => void) {
-  const media = window.matchMedia(desktopMedia);
-  media.addEventListener("change", listener);
-  return () => media.removeEventListener("change", listener);
+function useMediaQuery(query: string) {
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const media = window.matchMedia(query);
+      media.addEventListener("change", listener);
+      return () => media.removeEventListener("change", listener);
+    },
+    [query],
+  );
+  return useSyncExternalStore(
+    subscribe,
+    () => window.matchMedia(query).matches,
+    () => false,
+  );
 }
 
 export function WorkflowBuilderPage({ workflowId }: { workflowId?: string }) {
@@ -123,11 +140,10 @@ function WorkflowEditor({
   const [showIssues, setShowIssues] = useState(false);
   const [validated, setValidated] = useState(false);
   const [focusField, setFocusField] = useState<{ name: string } | null>(null);
-  const wide = useSyncExternalStore(
-    subscribeDesktop,
-    () => window.matchMedia(desktopMedia).matches,
-    () => false,
-  );
+  const canvasViewport = useRef<HTMLDivElement>(null);
+  const wide = useMediaQuery(desktopMedia);
+  const finePointer = useMediaQuery("(any-pointer: fine)");
+  const dragEnabled = wide && finePointer;
   const draft = history.present;
   const record = workflowRecord(draft);
   const dirty = original !== JSON.stringify(record);
@@ -357,12 +373,8 @@ function WorkflowEditor({
     router.replace("/workflows");
   };
   const toggleLibrary = () => {
-    if (wide && libraryOpen) setLibraryOpen(false);
+    if (libraryOpen) setLibraryOpen(false);
     else openLibrary();
-  };
-  const toggleInspector = () => {
-    if (wide) setInspectorOpen(!inspectorOpen);
-    else select(selection);
   };
 
   const library = (
@@ -380,7 +392,7 @@ function WorkflowEditor({
       }}
       onDrag={beginDrag}
       onDragEnd={() => setDrag(null)}
-      dragEnabled={wide}
+      dragEnabled={dragEnabled}
     />
   );
   const title =
@@ -417,9 +429,10 @@ function WorkflowEditor({
             onClick={() => {
               if (confirmLeave()) router.push("/workflows");
             }}
-            className="workflow-back"
+            className="icon-btn workflow-back"
+            aria-label="Back to Workflows"
           >
-            <ArrowLeft size={16} /> <span>Back to Workflows</span>
+            <ArrowLeft size={16} aria-hidden="true" />
           </Btn>
           <div className="workflow-heading-text">
             <h1 title={draft.name || undefined}>
@@ -453,19 +466,32 @@ function WorkflowEditor({
         </div>
       </header>
       <div className="workflow-builder-tools">
-        <div className="row wrap">
+        <div className="workflow-view-controls">
+          {wide ? (
+            <Btn
+              variant="ghost"
+              aria-expanded={libraryOpen}
+              onClick={toggleLibrary}
+            >
+              <PanelLeft size={16} aria-hidden="true" /> Step library
+            </Btn>
+          ) : (
+            <Btn
+              className="workflow-builder-view"
+              onClick={() => canvasViewport.current?.focus()}
+            >
+              <PanelLeft size={16} aria-hidden="true" /> Builder
+            </Btn>
+          )}
           <Btn
-            variant="ghost"
-            aria-expanded={wide ? libraryOpen : drawer === "library"}
-            onClick={toggleLibrary}
+            variant={wide ? "ghost" : "secondary"}
+            aria-haspopup={wide ? undefined : "dialog"}
+            onClick={() => select("details")}
           >
-            <PanelLeft size={16} /> Step library
-          </Btn>
-          <Btn variant="ghost" onClick={() => select("details")}>
-            <Settings2 size={16} /> Workflow details
+            <Settings2 size={16} aria-hidden="true" /> Workflow details
           </Btn>
         </div>
-        <div className="row">
+        <div className="workflow-history-controls">
           <IconBtn label="Undo" disabled={!history.past.length} onClick={undo}>
             <Undo2 size={16} />
           </IconBtn>
@@ -476,16 +502,28 @@ function WorkflowEditor({
           >
             <Redo2 size={16} />
           </IconBtn>
-          <IconBtn
-            label={
-              wide && inspectorOpen ? "Collapse inspector" : "Open inspector"
-            }
-            onClick={toggleInspector}
-          >
-            <PanelRight size={16} />
-          </IconBtn>
+          {wide && (
+            <IconBtn
+              label={inspectorOpen ? "Collapse inspector" : "Open inspector"}
+              aria-expanded={inspectorOpen}
+              onClick={() => setInspectorOpen(!inspectorOpen)}
+            >
+              <PanelRight size={16} />
+            </IconBtn>
+          )}
         </div>
       </div>
+      {!wide && (
+        <div className="workflow-touch-tools">
+          <p>
+            Tap each step to configure it. Use Add steps to insert steps and the
+            arrow buttons to reorder actions.
+          </p>
+          <Btn aria-haspopup="dialog" onClick={() => openLibrary()}>
+            <Plus size={16} aria-hidden="true" /> Add steps
+          </Btn>
+        </div>
+      )}
       {((showIssues && issues.length > 0) || validated) && (
         <div
           className="workflow-validation-status"
@@ -523,12 +561,13 @@ function WorkflowEditor({
           </aside>
         )}
         <WorkflowCanvas
+          viewport={canvasViewport}
           state={state}
           draft={draft}
           selected={selection}
           issues={issues}
           drag={drag}
-          dragEnabled={wide}
+          dragEnabled={dragEnabled}
           onSelect={select}
           onInsert={openLibrary}
           onDrop={drop}

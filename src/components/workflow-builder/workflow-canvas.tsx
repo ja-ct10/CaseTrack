@@ -1,11 +1,11 @@
 import {
   Fragment,
-  useEffect,
   useRef,
   useState,
   type DragEvent,
   type PointerEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import {
   AlertCircle,
@@ -41,6 +41,8 @@ import type {
 } from "./workflow-editor";
 
 type DropTarget = "trigger" | "condition" | Insertion;
+const minZoom = 0.2;
+const maxZoom = 1.5;
 
 function DropZone({
   target,
@@ -159,6 +161,7 @@ function Connector() {
 }
 
 export function WorkflowCanvas({
+  viewport,
   state,
   draft,
   selected,
@@ -171,6 +174,7 @@ export function WorkflowCanvas({
   onDrag,
   onDragEnd,
 }: {
+  viewport: RefObject<HTMLDivElement | null>;
   state: AppState;
   draft: WorkflowDraft;
   selected: EditorSelection;
@@ -183,7 +187,6 @@ export function WorkflowCanvas({
   onDrag: (event: DragEvent, item: WorkflowDrag) => void;
   onDragEnd: () => void;
 }) {
-  const viewport = useRef<HTMLDivElement>(null);
   const graph = useRef<HTMLDivElement>(null);
   const pan = useRef<{
     x: number;
@@ -205,27 +208,6 @@ export function WorkflowCanvas({
     setZoom(next);
     requestAnimationFrame(() => center(top));
   };
-  useEffect(() => {
-    const element = viewport.current;
-    const content = graph.current;
-    if (!element || !content) return;
-    const update = () => {
-      setZoom(
-        Math.min(
-          1,
-          Math.max(0.2, (element.clientWidth - 32) / content.offsetWidth),
-        ),
-      );
-      requestAnimationFrame(() => center(0));
-    };
-    update();
-    // Refit when the viewport is narrower than the graph after a device rotation.
-    const onResize = () => {
-      if (element.clientWidth < content.offsetWidth + 32) update();
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
   const fit = () => {
     const element = viewport.current;
     const content = graph.current;
@@ -242,7 +224,7 @@ export function WorkflowCanvas({
       parseFloat(padding.paddingBottom);
     changeZoom(
       Math.min(
-        1.5,
+        maxZoom,
         Math.max(1, width) / content.offsetWidth,
         Math.max(1, height) / content.offsetHeight,
       ),
@@ -469,8 +451,8 @@ export function WorkflowCanvas({
       <div className="workflow-zoom" role="group" aria-label="Canvas controls">
         <IconBtn
           label="Zoom out"
-          disabled={zoom <= 0.2}
-          onClick={() => changeZoom(Math.max(0.2, zoom - 0.1))}
+          disabled={zoom <= minZoom}
+          onClick={() => changeZoom(Math.max(minZoom, zoom - 0.1))}
         >
           <Minus size={16} />
         </IconBtn>
@@ -479,8 +461,8 @@ export function WorkflowCanvas({
         </output>
         <IconBtn
           label="Zoom in"
-          disabled={zoom >= 1.5}
-          onClick={() => changeZoom(Math.min(1.5, zoom + 0.1))}
+          disabled={zoom >= maxZoom}
+          onClick={() => changeZoom(Math.min(maxZoom, zoom + 0.1))}
         >
           <Plus size={16} />
         </IconBtn>

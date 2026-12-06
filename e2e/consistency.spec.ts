@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
 test("dashboard drill-downs retain scope and use authorized destinations", async ({
@@ -382,3 +382,83 @@ test("all modules fit desktop tablet and mobile in both themes", async ({
   }
   expect(errors).toEqual([]);
 });
+
+for (const theme of ["light", "dark"] as const) {
+  test(`primary record creation controls match in ${theme} mode`, async ({
+    page,
+  }) => {
+    const styleOf = (control: Locator) =>
+      control.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return {
+          fill: style.backgroundColor,
+          color: style.color,
+          icon: getComputedStyle(element.querySelector("svg")!).stroke,
+          height: style.height,
+          padding: style.paddingInline,
+          radius: style.borderRadius,
+          fontSize: style.fontSize,
+          fontWeight: style.fontWeight,
+        };
+      });
+    const interactionFills = async (control: Locator) => {
+      await control.hover();
+      const hover = await control.evaluate((element) => {
+        const animations = element.getAnimations();
+        return Promise.all(
+          animations.map((animation) => animation.finished),
+        ).then(() => getComputedStyle(element).backgroundColor);
+      });
+      await page.mouse.down();
+      const active = await control.evaluate((element) => {
+        const animations = element.getAnimations();
+        return Promise.all(
+          animations.map((animation) => animation.finished),
+        ).then(() => getComputedStyle(element).backgroundColor);
+      });
+      await page.mouse.move(0, 0);
+      await page.mouse.up();
+      await page.keyboard.press("Tab");
+      await control.focus();
+      await expect(control).toHaveCSS("outline-style", "solid");
+      return { hover, active };
+    };
+
+    await page.goto("/processes");
+    if (theme === "dark")
+      await page.getByRole("button", { name: "Switch to dark mode" }).click();
+    const documentProcess = page.getByRole("button", {
+      name: "Document process",
+      exact: true,
+    });
+    const reference = await styleOf(documentProcess);
+    expect(reference).toMatchObject({
+      fill: "rgb(40, 88, 219)",
+      color: "rgb(255, 255, 255)",
+      icon: "rgb(255, 255, 255)",
+    });
+    const fills = await interactionFills(documentProcess);
+    expect(fills.hover).not.toBe(reference.fill);
+    expect(fills.active).not.toBe(fills.hover);
+    for (const [route, name, role] of [
+      ["/cases", "Create case", "button"],
+      ["/actions", "Create action", "button"],
+      ["/endorsements", "Create endorsement", "button"],
+      ["/workflows", "Create workflow", "link"],
+      ["/users", "Add user", "button"],
+      ["/reports", "New schedule", "button"],
+      ["/reports", "Save report snapshot", "button"],
+    ] as const) {
+      await page.goto(route);
+      const control = page.getByRole(role, { name, exact: true });
+      await expect(control).toBeEnabled();
+      expect(await styleOf(control), name).toEqual(reference);
+      if (role === "link")
+        expect(await interactionFills(control)).toEqual(fills);
+    }
+    const snapshot = page.getByRole("button", { name: "Save report snapshot" });
+    await page.getByLabel("Report title", { exact: true }).fill("");
+    await expect(snapshot).toBeDisabled();
+    await expect(snapshot).toHaveCSS("opacity", "0.5");
+  });
+}

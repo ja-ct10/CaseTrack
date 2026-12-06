@@ -145,7 +145,7 @@ export function WorkflowLibrary({
               <span className={"workflow-step-icon " + kind}>
                 <Icon size={16} aria-hidden="true" />
               </span>
-              <span>{value}</span>
+              <span className="workflow-library-label">{value}</span>
               {dragEnabled ? (
                 <GripVertical size={15} aria-hidden="true" />
               ) : (
