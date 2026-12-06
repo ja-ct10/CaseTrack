@@ -301,12 +301,103 @@ test("every module navigates without browser errors and fits laptop/mobile", asy
   ).toBe(true);
   expect(errors).toEqual([]);
 });
+test("Create case dropdown supports keyboard, dismissal and narrow screens", async ({
+  page,
+}) => {
+  await ready(page, "/cases");
+  const trigger = page.getByRole("button", {
+    name: "Create case",
+    exact: true,
+  });
+  const chevron = trigger.locator("svg").last();
+  const menu = page.getByRole("menu", { name: "Create case", exact: true });
+  const createNew = menu.getByRole("menuitem", {
+    name: "Create new",
+    exact: true,
+  });
+  const importCsv = menu.getByRole("menuitem", {
+    name: "Import CSV",
+    exact: true,
+  });
+
+  await expect(trigger).toHaveCount(1);
+  await expect(
+    page.getByRole("button", { name: "Import CSV", exact: true }),
+  ).toHaveCount(0);
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await expect(chevron).toHaveCSS("rotate", "none");
+  await trigger.press("ArrowDown");
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await expect(chevron).toHaveCSS("rotate", "180deg");
+  await expect(menu.getByRole("menuitem")).toHaveCount(2);
+  await expect(createNew).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(importCsv).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expect(chevron).toHaveCSS("rotate", "none");
+
+  await trigger.click();
+  await expect
+    .poll(async () => {
+      const button = await trigger.boundingBox();
+      const card = await menu.boundingBox();
+      return button && card
+        ? Math.abs(button.x + button.width - card.x - card.width)
+        : Infinity;
+    })
+    .toBeLessThanOrEqual(1);
+  await page.getByRole("heading", { name: "Cases", exact: true }).click();
+  await expect(menu).toBeHidden();
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+  await trigger.press("ArrowDown");
+  await expect(createNew).toBeFocused();
+  await page.keyboard.press("Enter");
+  const form = page.getByRole("dialog", { name: "Create a new case" });
+  await expect(menu).toBeHidden();
+  await expect(form.locator(":focus")).toHaveCount(1);
+  await form.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  await page.setViewportSize({ width: 320, height: 680 });
+  for (const background of ["rgb(255, 255, 255)", "rgb(24, 34, 49)"]) {
+    await trigger.click();
+    await expect(menu).toHaveCSS("background-color", background);
+    await expect(importCsv).toBeVisible();
+    await expect
+      .poll(() =>
+        menu.evaluate((card) => {
+          const bounds = card.getBoundingClientRect();
+          return (
+            bounds.left >= 0 &&
+            bounds.right <= window.innerWidth &&
+            document.documentElement.scrollWidth <= window.innerWidth
+          );
+        }),
+      )
+      .toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    if (background === "rgb(255, 255, 255)") {
+      await page.getByRole("button", { name: "Switch to dark mode" }).click();
+    }
+  }
+});
+
 test("case form, timeline, attachments, CSV and refresh persistence work", async ({
   page,
 }) => {
   await ready(page, "/cases");
   await page.getByRole("button", { name: "Create case", exact: true }).click();
-  const dialog = page.getByRole("dialog");
+  await page.getByRole("menuitem", { name: "Create new", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Create a new case" });
+  await dialog
+    .getByRole("button", { name: "Create case", exact: true })
+    .click();
+  await expect(
+    dialog.getByText("Use at least five characters.", { exact: true }),
+  ).toBeVisible();
   await dialog
     .getByLabel(/Case subject/)
     .fill("Browser test: duplicate billing adjustment");
@@ -391,6 +482,7 @@ test("case lifecycle updates linked records and report history through the UI", 
   const followUp = "Verify the billing adjustment with the partner office";
   await ready(page, "/cases");
   await page.getByRole("button", { name: "Create case", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Create new", exact: true }).click();
   const form = page.getByRole("dialog");
   await form.getByLabel(/Case subject/).fill(subject);
   await form
@@ -728,20 +820,36 @@ test("CSV preview rejects invalid dates and imports valid rows", async ({
   page,
 }) => {
   await ready(page, "/cases");
-  await page.getByRole("button", { name: "Import CSV", exact: true }).click();
-  await expect(page.getByRole("dialog")).toContainText("Review CSV import");
+  await page.getByRole("button", { name: "Create case", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Import CSV", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Review CSV import" });
+  await expect(page.getByRole("menu", { name: "Create case" })).toBeHidden();
+  await expect(dialog.locator(":focus")).toHaveCount(1);
+  await expect(
+    dialog.getByRole("button", { name: "Import valid rows" }),
+  ).toBeDisabled();
+
+  const download = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Download template" }).click();
+  const template = await download;
+  expect(template.suggestedFilename()).toBe("casetrack-import-template.csv");
+  expect(await readFile((await template.path())!, "utf8")).toContain(
+    "Billing adjustment review",
+  );
+
   const csv =
     "Subject,Description,First Name,Last Name,Email,Phone,Category,Priority,Source,Department,Date Received\nCSV valid concern,Please review this fictional billing concern,Ari,Mercado,csv@example.com,09170009999,Billing Concern,Medium,Email,Billing Resolution,\nCSV invalid concern,Please review this fictional billing concern,Mika,Alonzo,csv2@example.com,09170008888,Billing Concern,Medium,Email,Billing Resolution,not-a-date";
-  await page
-    .locator("input[type=file]")
-    .first()
-    .setInputFiles({
-      name: "cases.csv",
-      mimeType: "text/csv",
-      buffer: Buffer.from(csv),
-    });
-  await expect(page.getByRole("dialog")).toContainText("1 valid · 1 rejected");
-  await page
+  const fileChooser = page.waitForEvent("filechooser");
+  await dialog.getByRole("button", { name: "Choose CSV" }).click();
+  await (
+    await fileChooser
+  ).setFiles({
+    name: "cases.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(csv),
+  });
+  await expect(dialog).toContainText("1 valid · 1 rejected");
+  await dialog
     .getByRole("button", { name: "Import valid rows", exact: true })
     .click();
   await page

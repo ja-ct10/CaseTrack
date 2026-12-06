@@ -69,6 +69,32 @@ async function seed(page: Page, state: AppState) {
   }, state);
 }
 
+test("Cases hides the Create case dropdown without Create permission", async ({
+  page,
+}) => {
+  const state = makeSeed();
+  state.currentUserId = "u2";
+  state.permissions["CCR Supervisor"].cases = ["View", "Export"];
+  await seed(page, state);
+  await page.goto("/cases");
+
+  await expect(
+    page.getByRole("heading", { name: "Cases", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Refresh cases", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Export", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Create case", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Import CSV", exact: true }),
+  ).toHaveCount(0);
+});
+
 test("Settings honors Manage permission and still records administrative changes", async ({
   page,
 }) => {

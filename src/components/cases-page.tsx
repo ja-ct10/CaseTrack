@@ -3,7 +3,10 @@ import { useMemo, useRef, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Papa from "papaparse";
 import {
+  ChevronDown,
   Download,
+  FilePlus,
+  FileUp,
   Filter,
   LayoutGrid,
   List,
@@ -50,6 +53,12 @@ import {
 } from "./shared";
 import { readFilters } from "@/lib/navigation";
 import { CaseForm } from "./case-tools";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
 
 const BULK_STATUSES = [
   "In Progress",
@@ -421,16 +430,48 @@ export function CasesPage() {
               </Btn>
             )}
             {can(s, "cases", "Create") && (
-              <>
-                <Btn onClick={() => setPreview([])}>
-                  <Upload size={14} />
-                  Import CSV
-                </Btn>
-                <Btn variant="primary" onClick={() => setCreate(true)}>
-                  <Plus size={15} />
-                  Create case
-                </Btn>
-              </>
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger asChild>
+                  <Btn variant="primary">
+                    <Plus aria-hidden="true" />
+                    Create case
+                    <ChevronDown
+                      aria-hidden="true"
+                      className="group-aria-expanded/button:rotate-180"
+                    />
+                  </Btn>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  sideOffset={6}
+                  collisionPadding={8}
+                  className="w-44 max-w-(--radix-dropdown-menu-content-available-width)"
+                  onCloseAutoFocus={(event) => {
+                    if (create || preview !== null) event.preventDefault();
+                  }}
+                >
+                  <DropdownMenuItem
+                    className="cursor-pointer gap-2 px-2.5 py-2"
+                    onSelect={() => setCreate(true)}
+                  >
+                    <FilePlus
+                      aria-hidden="true"
+                      className="text-muted-foreground"
+                    />
+                    Create new
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className="cursor-pointer gap-2 px-2.5 py-2"
+                    onSelect={() => setPreview([])}
+                  >
+                    <FileUp
+                      aria-hidden="true"
+                      className="text-muted-foreground"
+                    />
+                    Import CSV
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
           </>
         }
