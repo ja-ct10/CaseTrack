@@ -14,8 +14,8 @@ import {
   workload,
 } from "./selectors";
 import { normalizeReportSchedules, scheduleOccurrence } from "./scheduling";
-import { moduleLink, readFilters } from "./navigation";
-import { DAY, iso, periodRange } from "./dates";
+import { moduleLink, readCasesQuery, readFilters } from "./navigation";
+import { DAY, iso, periodRange, receivedDateRange } from "./dates";
 import { validateStored } from "./store";
 import type { ActionItem, ReportConfig } from "./types";
 
@@ -32,6 +32,158 @@ const config: ReportConfig = {
   columns: [],
   charts: false,
 };
+
+describe("Cases panel filtering", () => {
+  it("matches any value per field, intersects fields and respects role visibility", () => {
+    const s = makeSeed(now);
+    const [assigned, pending, low, otherDepartment, unowned] = s.cases;
+    s.cases = [assigned, pending, low, otherDepartment, unowned];
+    for (const record of s.cases) {
+      Object.assign(record, {
+        status: "Assigned",
+        priority: "High",
+        category: s.categories[0],
+        departmentId: "d3",
+        agentId: "u3",
+      });
+    }
+    pending.status = "Pending";
+    low.priority = "Low";
+    otherDepartment.departmentId = "d2";
+    unowned.agentId = "";
+    const criteria = {
+      status: ["Assigned", "Pending"],
+      priority: ["High"],
+      category: [s.categories[0]],
+      departmentId: ["d3"],
+    };
+    const cases = () =>
+      selectCaseBucket(s, criteria, "", now).map(({ id }) => id);
+    expect(cases()).toEqual([assigned.id, pending.id, unowned.id]);
+    expect(
+      selectCaseBucket(s, { ...criteria, agentId: ["u3"] }, "", now).map(
+        ({ id }) => id,
+      ),
+    ).toEqual([assigned.id, pending.id]);
+    s.currentUserId = "u3";
+    expect(cases()).toEqual([assigned.id, pending.id]);
+    s.currentUserId = "u11";
+    s.endorsements = [
+      { ...s.endorsements[0], caseId: pending.id, officeId: "o1" },
+    ];
+    expect(cases()).toEqual([pending.id]);
+  });
+
+  it("applies inclusive Manila dates at the local day boundary", () => {
+    const monday = Date.parse("2026-12-06T16:00:00Z");
+    const empty = { from: "", to: "" };
+    const sameDay = { from: "2026-12-07", to: "2026-12-07" };
+    expect(receivedDateRange("today", empty, monday)).toEqual(sameDay);
+    expect(receivedDateRange("week", empty, monday)).toEqual(sameDay);
+    expect(receivedDateRange("yesterday", empty, monday)).toEqual({
+      from: "2026-12-06",
+      to: "2026-12-06",
+    });
+    expect(receivedDateRange("month", empty, monday)?.from).toBe("2026-12-01");
+    expect(receivedDateRange("year", empty, monday)?.from).toBe("2026-01-01");
+    expect(receivedDateRange("custom", empty, monday)).toBeUndefined();
+    expect(
+      receivedDateRange("custom", { ...sameDay, to: "2026-12-06" }, monday),
+    ).toBeUndefined();
+
+    const s = makeSeed(monday);
+    s.cases = s.cases.slice(0, 4);
+    const times = [
+      "2026-12-06T15:59:59.999Z",
+      "2026-12-06T16:00:00.000Z",
+      "2026-12-07T15:59:59.999Z",
+      "2026-12-07T16:00:00.000Z",
+    ];
+    s.cases.forEach((record, index) => {
+      record.receivedAt = times[index];
+    });
+    expect(
+      selectCaseBucket(
+        s,
+        {
+          receivedRange: receivedDateRange("custom", sameDay, monday),
+        },
+        "",
+        monday,
+      ),
+    ).toEqual(s.cases.slice(1, 3));
+  });
+
+  it("keeps a reporting cutoff independent of when a resolved case arrived", () => {
+    const s = makeSeed(now);
+    const [record] = s.cases;
+    s.cases = [record];
+    record.receivedAt = "2026-11-29T03:00:00.000Z";
+    record.departmentId = "d3";
+    record.status = "Closed";
+    const details = {
+      ...s.events[0],
+      caseId: record.id,
+      snapshot: {
+        agentId: record.agentId,
+        departmentId: record.departmentId,
+        priority: record.priority,
+        status: "Resolved" as const,
+      },
+    };
+    s.events = [
+      { ...details, kind: "resolved", at: "2026-12-04T01:00:00.000Z" },
+      {
+        ...details,
+        kind: "closed",
+        at: "2026-12-06T01:00:00.000Z",
+        snapshot: { ...details.snapshot, status: "Closed" },
+      },
+    ];
+    const context = readCasesQuery(
+      new URLSearchParams(
+        "from=2026-12-01&to=2026-12-05&department=d3&bucket=resolved",
+      ),
+    );
+    expect(context).toEqual({
+      from: "2026-12-01",
+      to: "2026-12-05",
+      bucket: "resolved",
+      selections: { departmentId: ["d3"] },
+    });
+    const snapshot = {
+      ...context.selections,
+      from: context.from,
+      to: context.to,
+      status: ["Resolved", "Pending"],
+    };
+    expect(selectCaseBucket(s, snapshot, context.bucket, now)).toMatchObject([
+      { id: record.id, status: "Resolved" },
+    ]);
+    expect(
+      selectCaseBucket(
+        s,
+        {
+          ...snapshot,
+          receivedRange: { from: "2026-11-29", to: "2026-11-29" },
+        },
+        context.bucket,
+        now,
+      ),
+    ).toMatchObject([{ id: record.id, status: "Resolved" }]);
+    expect(
+      selectCaseBucket(
+        s,
+        {
+          ...snapshot,
+          receivedRange: { from: context.from, to: context.to },
+        },
+        context.bucket,
+        now,
+      ),
+    ).toEqual([]);
+  });
+});
 
 describe("one operational queue", () => {
   it("includes the entire seven-day window, separately from configured approaching deadlines", () => {

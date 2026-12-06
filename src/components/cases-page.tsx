@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Papa from "papaparse";
 import {
@@ -28,9 +28,14 @@ import {
   selectCaseBucket,
   isActive,
 } from "@/lib/selectors";
-import { dateLabel, daysOld, iso } from "@/lib/dates";
 import {
-  PRIORITIES,
+  dateLabel,
+  daysOld,
+  endOfDay,
+  iso,
+  receivedDateRange,
+} from "@/lib/dates";
+import {
   STATUSES,
   type CaseInput,
   type CaseRecord,
@@ -42,8 +47,8 @@ import {
   Badge,
   Btn,
   Confirm,
+  ControlTooltip,
   DataTable,
-  Field,
   FloatingBulkActionBar,
   Header,
   Modal,
@@ -51,8 +56,13 @@ import {
   Select,
   type Col,
 } from "./shared";
-import { readFilters } from "@/lib/navigation";
+import { readCasesQuery } from "@/lib/navigation";
 import { CaseForm } from "./case-tools";
+import { FilterSidePanel } from "./filter-side-panel";
+import {
+  CaseFilterOptions,
+  EMPTY_CASE_PANEL_FILTERS,
+} from "./case-filter-options";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -67,6 +77,12 @@ const BULK_STATUSES = [
   "Reopened",
 ] as const satisfies readonly Status[];
 const EMPTY_BULK_DRAFT = { status: "", agentId: "", confirming: false };
+const OVERVIEW_TABS = [
+  { label: "All cases", bucket: "" },
+  { label: "Active", bucket: "active" },
+  { label: "Overdue", bucket: "overdue" },
+  { label: "Unassigned", bucket: "unassigned" },
+];
 
 function CaseBulkActions({
   selectedIds,
@@ -162,24 +178,119 @@ function CaseBulkActions({
   );
 }
 
+function CaseKanban({ cases }: { cases: CaseRecord[] }) {
+  const { state: s, commit, openCase } = useData();
+  const [dragging, setDragging] = useState("");
+  const canEdit = can(s, "cases", "Edit");
+  const dragged = cases.some((record) => record.id === dragging)
+    ? s.cases.find((record) => record.id === dragging)
+    : undefined;
+  const changeStatus = (c: CaseRecord, next: Status) => {
+    if (next === "Resolved" || next === "Endorsed") {
+      openCase(c.id);
+      toast.info(
+        next === "Resolved"
+          ? "Use the Resolution tab to document the outcome."
+          : "Create an endorsement in the case workspace.",
+      );
+      return;
+    }
+    commit({ type: "case.transition", id: c.id, status: next });
+  };
+  return (
+    <div className="kanban">
+      {STATUSES.map((st, index) => {
+        const rows = cases.filter((c) => c.status === st);
+        const valid =
+          canEdit && dragged && TRANSITIONS[dragged.status].includes(st);
+        return (
+          <div
+            className={"kanban-column " + (valid ? "valid-drop" : "")}
+            key={st}
+            onDragOver={(e) => {
+              if (valid) e.preventDefault();
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (dragged && valid) changeStatus(dragged, st);
+              setDragging("");
+            }}
+          >
+            <h3>
+              <span
+                style={{
+                  background: [
+                    "#6b8cf5",
+                    "#53a6e0",
+                    "#2487a2",
+                    "#f5b455",
+                    "#9b7be5",
+                    "#39b88c",
+                    "#9aa8ba",
+                    "#e47c63",
+                  ][index],
+                }}
+              />
+              {st}
+              <b>{rows.length}</b>
+            </h3>
+            {rows.map((c) => (
+              <div
+                className="kanban-card"
+                key={c.id}
+                draggable={canEdit}
+                onDragStart={() => setDragging(c.id)}
+                onDragEnd={() => setDragging("")}
+              >
+                <button className="case-id" onClick={() => openCase(c.id)}>
+                  {c.id}
+                </button>
+                <button
+                  className="kanban-subject"
+                  onClick={() => openCase(c.id)}
+                >
+                  {c.subject}
+                </button>
+                <div className="row spread">
+                  <Badge>{c.priority}</Badge>
+                  {c.agentId && <Avatar name={employeeName(s, c.agentId)} />}
+                </div>
+                {canEdit && (
+                  <Select
+                    label={"Move " + c.id}
+                    value=""
+                    onChange={(v) => changeStatus(c, v as Status)}
+                    options={TRANSITIONS[c.status]}
+                    placeholder="Move to…"
+                  />
+                )}
+              </div>
+            ))}
+            {!rows.length && <p className="muted text-xs">No cases</p>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function CasesPage() {
   const { state: s, now, commit, openCase, refresh } = useData();
   const params = useSearchParams();
   const router = useRouter();
-  const initial = readFilters(params);
-  const exportRowsRef = useRef<(() => CaseRecord[]) | null>(null);
+  const initial = readCasesQuery(params);
+  const filterPanelId = useId();
+  const filtersTriggerRef = useRef<HTMLButtonElement>(null);
   const [create, setCreate] = useState(false);
-  const [view, setView] = useState("Table");
-  const [advanced, setAdvanced] = useState(false);
-  const [dept, setDept] = useState(params.get("department") || "");
-  const [agent, setAgent] = useState(params.get("agent") || "");
-  const [status, setStatus] = useState(initial.status || "");
-  const [priority, setPriority] = useState(initial.priority || "");
-  const [category, setCategory] = useState(initial.category || "");
-  const [bucket, setBucket] = useState(params.get("bucket") || "");
-  const [tableVersion, setTableVersion] = useState(0);
-  const [dragging, setDragging] = useState("");
-  const [kanbanSearch, setKanbanSearch] = useState("");
+  const [view, setView] = useState<"Table" | "Kanban">("Table");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [filters, setFilters] = useState(() => ({
+    ...EMPTY_CASE_PANEL_FILTERS,
+    selections: initial.selections,
+  }));
+  const [bucket, setBucket] = useState(initial.bucket);
+  const [tabVersion, setTabVersion] = useState(0);
+  const [search, setSearch] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<
     { row: number; input: CaseInput; error: string }[] | null
@@ -187,21 +298,20 @@ export function CasesPage() {
   const from = initial.from;
   const to = initial.to;
   const snapshot = !!from && !!to;
-  const cutoff = snapshot
-    ? iso(Math.min(now, Date.parse(to + "T23:59:59.999+08:00")))
-    : iso(now);
+  const cutoffTime = snapshot ? Math.min(now, Date.parse(endOfDay(to))) : now;
+  const cutoff = iso(cutoffTime);
   const scope = useMemo(
     () => ({
       from,
       to,
-      departmentId: dept,
-      agentId: agent,
-      status,
-      priority,
-      category,
+      ...filters.selections,
+      receivedRange: receivedDateRange(filters.date, filters.custom, now),
     }),
-    [from, to, dept, agent, status, priority, category],
+    [from, to, filters, now],
   );
+  const activeCount =
+    Object.values(filters.selections).filter((values) => values.length > 0)
+      .length + Number(Boolean(scope.receivedRange));
   const filtered = useMemo(
     () => selectCaseBucket(s, scope, bucket, now),
     [s, scope, bucket, now],
@@ -210,7 +320,14 @@ export function CasesPage() {
     can(s, "cases") && currentUser(s).role !== "Partner Office Staff";
   const canBulkStatus = canBulkUpdate && can(s, "cases", "Edit");
   const canBulkAssign = canBulkUpdate && can(s, "cases", "Assign");
-  const overview = (b: string) => selectCaseBucket(s, scope, b, now).length;
+  const overview = useMemo(
+    () =>
+      OVERVIEW_TABS.map((tab) => ({
+        ...tab,
+        count: selectCaseBucket(s, scope, tab.bucket, now).length,
+      })),
+    [s, scope, now],
+  );
   const columns: Col<CaseRecord>[] = [
     {
       key: "id",
@@ -272,12 +389,12 @@ export function CasesPage() {
     {
       key: "age",
       label: "Age",
-      value: (c) => daysOld(c.receivedAt, new Date(cutoff).getTime()),
+      value: (c) => daysOld(c.receivedAt, cutoffTime),
       render: (c) => (
         <span
           className={isActive(c.status) && c.dueAt < cutoff ? "text-red" : ""}
         >
-          {daysOld(c.receivedAt, new Date(cutoff).getTime())}d
+          {daysOld(c.receivedAt, cutoffTime)}d
         </span>
       ),
     },
@@ -381,99 +498,56 @@ export function CasesPage() {
       },
       error: (error) => toast.error(error.message),
     });
-  const changeStatus = (c: CaseRecord, next: Status) => {
-    if (next === "Resolved" || next === "Endorsed") {
-      openCase(c.id);
-      toast.info(
-        next === "Resolved"
-          ? "Use the Resolution tab to document the outcome."
-          : "Create an endorsement in the case workspace.",
-      );
-      return;
-    }
-    commit({ type: "case.transition", id: c.id, status: next });
-  };
   return (
     <>
       <Header
         title="Cases"
         description="One place for every customer concern, owner, and next step."
         actions={
-          <>
-            <Btn onClick={refresh} aria-label="Refresh cases">
-              <RefreshCw size={14} />
-            </Btn>
-            {can(s, "cases", "Export") && (
-              <Btn
-                onClick={() =>
-                  exportCSV(
-                    "casetrack-cases",
-                    caseRows(
-                      s,
-                      view === "Table"
-                        ? exportRowsRef.current?.() || filtered
-                        : filtered.filter((c) =>
-                            [c.id, c.subject, c.firstName, c.lastName]
-                              .join(" ")
-                              .toLowerCase()
-                              .includes(kanbanSearch.toLowerCase()),
-                          ),
-                      snapshot
-                        ? Math.min(now, Date.parse(to + "T23:59:59.999+08:00"))
-                        : now,
-                    ),
-                  )
-                }
+          can(s, "cases", "Create") && (
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <Btn variant="primary">
+                  <Plus aria-hidden="true" />
+                  Create case
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="group-aria-expanded/button:rotate-180"
+                  />
+                </Btn>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                sideOffset={6}
+                collisionPadding={8}
+                className="w-44 max-w-(--radix-dropdown-menu-content-available-width)"
+                onCloseAutoFocus={(event) => {
+                  if (create || preview !== null) event.preventDefault();
+                }}
               >
-                <Download size={14} />
-                Export
-              </Btn>
-            )}
-            {can(s, "cases", "Create") && (
-              <DropdownMenu modal={false}>
-                <DropdownMenuTrigger asChild>
-                  <Btn variant="primary">
-                    <Plus aria-hidden="true" />
-                    Create case
-                    <ChevronDown
-                      aria-hidden="true"
-                      className="group-aria-expanded/button:rotate-180"
-                    />
-                  </Btn>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="end"
-                  sideOffset={6}
-                  collisionPadding={8}
-                  className="w-44 max-w-(--radix-dropdown-menu-content-available-width)"
-                  onCloseAutoFocus={(event) => {
-                    if (create || preview !== null) event.preventDefault();
-                  }}
+                <DropdownMenuItem
+                  className="cursor-pointer gap-2 px-2.5 py-2"
+                  onSelect={() => setCreate(true)}
                 >
-                  <DropdownMenuItem
-                    className="cursor-pointer gap-2 px-2.5 py-2"
-                    onSelect={() => setCreate(true)}
-                  >
-                    <FilePlus
-                      aria-hidden="true"
-                      className="text-muted-foreground"
-                    />
-                    Create new
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    className="cursor-pointer gap-2 px-2.5 py-2"
-                    onSelect={() => setPreview([])}
-                  >
-                    <FileUp
-                      aria-hidden="true"
-                      className="text-muted-foreground"
-                    />
-                    Import CSV
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-          </>
+                  <FilePlus
+                    aria-hidden="true"
+                    className="text-muted-foreground"
+                  />
+                  Create new
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="cursor-pointer gap-2 px-2.5 py-2"
+                  onSelect={() => setPreview([])}
+                >
+                  <FileUp
+                    aria-hidden="true"
+                    className="text-muted-foreground"
+                  />
+                  Import CSV
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )
         }
       />
       <input
@@ -494,255 +568,175 @@ export function CasesPage() {
         }}
       />
       {snapshot && (
-        <div className="notice-strip blue">
-          Reporting snapshot: {from} – {to}. Case details and edits use the
-          current record.
+        <div className="notice-strip blue cases-reporting-notice">
+          <span>
+            Reporting snapshot · {from} – {to}. Case details and edits use the
+            current record.
+          </span>
+          <Btn variant="ghost" onClick={() => router.push("/cases")}>
+            Clear reporting snapshot
+          </Btn>
         </div>
       )}
       <div className="case-overview-strip">
-        {[
-          ["All cases", overview(""), ""],
-          ["Active", overview("active"), "active"],
-          ["Overdue", overview("overdue"), "overdue"],
-          ["Unassigned", overview("unassigned"), "unassigned"],
-        ].map(([label, value, b]) => (
+        {overview.map(({ label, count, bucket: tabBucket }) => (
           <button
-            key={String(label)}
-            className={bucket === b ? "active" : ""}
+            key={tabBucket}
+            type="button"
+            aria-pressed={bucket === tabBucket}
+            className={bucket === tabBucket ? "active" : ""}
             onClick={() => {
-              setBucket(String(b));
-              setKanbanSearch("");
-              setTableVersion((version) => version + 1);
+              setBucket(tabBucket);
+              setSearch("");
+              setTabVersion((version) => version + 1);
             }}
           >
             {label}
-            <strong>{value}</strong>
+            <strong>{count}</strong>
           </button>
         ))}
       </div>
-      <Panel className="table-panel">
-        <div className="case-filter-bar">
-          <div className="row">
-            <Select
-              label="Case status"
-              value={status}
-              onChange={setStatus}
-              options={[...STATUSES]}
-              placeholder="All statuses"
-            />
-            <Select
-              label="Case department"
-              value={dept}
-              onChange={(v) => {
-                setDept(v);
-                setAgent("");
-              }}
-              options={s.departments.map((d) => ({
-                value: d.id,
-                label: d.name,
-              }))}
-              placeholder="All departments"
-            />
-            <Btn onClick={() => setAdvanced(!advanced)}>
-              <Filter size={14} />
-              Filters
-              {[priority, agent, category].filter(Boolean).length > 0 && (
-                <span className="filter-count">
-                  {[priority, agent, category].filter(Boolean).length}
-                </span>
-              )}
-            </Btn>
-          </div>
-          <div className="view-toggle">
-            {[
-              { name: "Table", icon: List },
-              { name: "Kanban", icon: LayoutGrid },
-            ].map(({ name, icon: Icon }) => (
-              <button
-                aria-label={name + " view"}
-                className={view === name ? "active" : ""}
-                key={name}
-                onClick={() => setView(name)}
-              >
-                <Icon size={14} />
-                {name}
-              </button>
-            ))}
-          </div>
-        </div>
-        {advanced && (
-          <div className="advanced-filters">
-            <Field label="Priority">
-              <Select
-                value={priority}
-                onChange={setPriority}
-                options={[...PRIORITIES]}
-                placeholder="All priorities"
-              />
-            </Field>
-            <Field label="Category">
-              <Select
-                value={category}
-                onChange={setCategory}
-                options={s.categories}
-                placeholder="All categories"
-              />
-            </Field>
-            <Field label="Agent">
-              <Select
-                value={agent}
-                onChange={setAgent}
-                options={s.employees
-                  .filter((u) => u.role === "CCR Agent")
-                  .map((u) => ({ value: u.id, label: u.name }))}
-                placeholder="All agents"
-              />
-            </Field>
-            <Btn
-              variant="ghost"
-              onClick={() => {
-                setPriority("");
-                setCategory("");
-                setAgent("");
-                setStatus("");
-                setDept("");
-                setBucket("");
-              }}
-            >
-              Clear filters
-            </Btn>
-          </div>
-        )}
-        {snapshot && (
-          <div className="filter-note">
-            Historical view: {from} to {to}. Open a case to see and edit its
-            current state.
-            <Btn variant="ghost" onClick={() => router.push("/cases")}>
-              Clear date range
-            </Btn>
-          </div>
-        )}
-        {view === "Table" ? (
-          <DataTable
-            exportRowsRef={exportRowsRef}
-            key={tableVersion}
-            data={filtered}
-            columns={columns}
-            selectable={canBulkStatus || canBulkAssign}
-            selectionScopeKey={JSON.stringify([
-              scope,
-              bucket,
-              canBulkStatus,
-              canBulkAssign,
-            ])}
-            renderSelectionActions={(selection) => (
-              <CaseBulkActions
-                {...selection}
-                canChangeStatus={canBulkStatus}
-                canAssign={canBulkAssign}
-              />
-            )}
-            onRow={(c) => openCase(c.id)}
-            searchPlaceholder="Search cases, customers, agents…"
+      <DataTable
+        data={filtered}
+        columns={columns}
+        selectable={view === "Table" && (canBulkStatus || canBulkAssign)}
+        selectionScopeKey={JSON.stringify([
+          scope,
+          bucket,
+          tabVersion,
+          search,
+          view,
+          canBulkStatus,
+          canBulkAssign,
+        ])}
+        renderSelectionActions={(selection) => (
+          <CaseBulkActions
+            {...selection}
+            canChangeStatus={canBulkStatus}
+            canAssign={canBulkAssign}
           />
-        ) : (
+        )}
+        onRow={(c) => openCase(c.id)}
+        searchPlaceholder="Search cases, customers, agents…"
+        controlledSearch={{ value: search, onChange: setSearch }}
+        renderLayout={({
+          searchField,
+          columnSettings,
+          tableBody,
+          matchedRows,
+        }) => (
           <>
-            <input
-              className="input kanban-search"
-              placeholder="Search Kanban cases…"
-              aria-label="Search Kanban"
-              value={kanbanSearch}
-              onChange={(e) => setKanbanSearch(e.target.value)}
-            />
-            <div className="kanban">
-              {STATUSES.map((st, index) => {
-                const rows = filtered.filter(
-                  (c) =>
-                    c.status === st &&
-                    [c.id, c.subject, c.firstName, c.lastName]
-                      .join(" ")
-                      .toLowerCase()
-                      .includes(kanbanSearch.toLowerCase()),
-                );
-                const dragged = s.cases.find((c) => c.id === dragging);
-                const valid =
-                  dragged && TRANSITIONS[dragged.status].includes(st);
-                return (
-                  <div
-                    className={"kanban-column " + (valid ? "valid-drop" : "")}
-                    key={st}
-                    onDragOver={(e) => {
-                      if (valid) e.preventDefault();
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      if (dragged && valid) changeStatus(dragged, st);
-                      setDragging("");
-                    }}
+            <div className="table-toolbar cases-toolbar">
+              <div className="cases-toolbar-start">
+                {searchField}
+                <Btn
+                  ref={filtersTriggerRef}
+                  variant={filtersOpen ? "primary" : "secondary"}
+                  className="cases-filters-trigger"
+                  aria-expanded={filtersOpen}
+                  aria-controls={filtersOpen ? filterPanelId : undefined}
+                  aria-describedby={
+                    activeCount ? filterPanelId + "-count" : undefined
+                  }
+                  onClick={() => setFiltersOpen((open) => !open)}
+                >
+                  <Filter aria-hidden="true" />
+                  Filters
+                  {activeCount > 0 && (
+                    <span className="filter-count" aria-hidden="true">
+                      {activeCount}
+                    </span>
+                  )}
+                </Btn>
+                {activeCount > 0 && (
+                  <span className="sr-only" id={filterPanelId + "-count"}>
+                    {activeCount} active{" "}
+                    {activeCount === 1 ? "filter" : "filters"}
+                  </span>
+                )}
+                {can(s, "cases", "Export") && (
+                  <ControlTooltip label="Export cases as CSV">
+                    <Btn
+                      className="cases-icon-button"
+                      aria-label="Export"
+                      onClick={() =>
+                        exportCSV(
+                          "casetrack-cases",
+                          caseRows(s, matchedRows, cutoffTime),
+                        )
+                      }
+                    >
+                      <Download aria-hidden="true" />
+                    </Btn>
+                  </ControlTooltip>
+                )}
+              </div>
+              <div className="toolbar-right cases-toolbar-end">
+                <ControlTooltip label="Refresh cases">
+                  <Btn
+                    className="cases-icon-button"
+                    onClick={refresh}
+                    aria-label="Refresh cases"
                   >
-                    <h3>
-                      <span
-                        style={{
-                          background: [
-                            "#6b8cf5",
-                            "#53a6e0",
-                            "#2487a2",
-                            "#f5b455",
-                            "#9b7be5",
-                            "#39b88c",
-                            "#9aa8ba",
-                            "#e47c63",
-                          ][index],
-                        }}
-                      />
-                      {st}
-                      <b>{rows.length}</b>
-                    </h3>
-                    {rows.map((c) => (
-                      <div
-                        className="kanban-card"
-                        key={c.id}
-                        draggable={can(s, "cases", "Edit")}
-                        onDragStart={() => setDragging(c.id)}
-                        onDragEnd={() => setDragging("")}
-                      >
-                        <button
-                          className="case-id"
-                          onClick={() => openCase(c.id)}
-                        >
-                          {c.id}
-                        </button>
-                        <button
-                          className="kanban-subject"
-                          onClick={() => openCase(c.id)}
-                        >
-                          {c.subject}
-                        </button>
-                        <div className="row spread">
-                          <Badge>{c.priority}</Badge>
-                          {c.agentId && (
-                            <Avatar name={employeeName(s, c.agentId)} />
-                          )}
-                        </div>
-                        {can(s, "cases", "Edit") && (
-                          <Select
-                            label={"Move " + c.id}
-                            value=""
-                            onChange={(v) => changeStatus(c, v as Status)}
-                            options={TRANSITIONS[c.status]}
-                            placeholder="Move to…"
-                          />
-                        )}
-                      </div>
-                    ))}
-                    {!rows.length && <p className="muted text-xs">No cases</p>}
-                  </div>
-                );
-              })}
+                    <RefreshCw aria-hidden="true" />
+                  </Btn>
+                </ControlTooltip>
+                {view === "Table" && columnSettings}
+                <div
+                  className="view-toggle"
+                  role="group"
+                  aria-label="Cases view"
+                >
+                  {(
+                    [
+                      { name: "Table", icon: List },
+                      { name: "Kanban", icon: LayoutGrid },
+                    ] as const
+                  ).map(({ name, icon: Icon }) => (
+                    <button
+                      type="button"
+                      aria-label={name + " view"}
+                      aria-pressed={view === name}
+                      className={view === name ? "active" : ""}
+                      key={name}
+                      onClick={() => setView(name)}
+                    >
+                      <Icon size={14} aria-hidden="true" />
+                      {name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="cases-results">
+              <FilterSidePanel
+                id={filterPanelId}
+                open={filtersOpen}
+                onClose={() => setFiltersOpen(false)}
+                triggerRef={filtersTriggerRef}
+                matchCount={matchedRows.length}
+                onClear={() => setFilters(EMPTY_CASE_PANEL_FILTERS)}
+              >
+                {(query) => (
+                  <CaseFilterOptions
+                    state={s}
+                    filters={filters}
+                    onChange={setFilters}
+                    query={query}
+                  />
+                )}
+              </FilterSidePanel>
+              <Panel className="table-panel cases-results-panel">
+                {view === "Table" ? (
+                  tableBody
+                ) : (
+                  <CaseKanban cases={matchedRows} />
+                )}
+              </Panel>
             </div>
           </>
         )}
-      </Panel>
+      />
       {create && <CaseForm onClose={() => setCreate(false)} />}
       {preview && (
         <Modal

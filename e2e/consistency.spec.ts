@@ -24,10 +24,33 @@ test("dashboard drill-downs retain scope and use authorized destinations", async
     .getByRole("button", { name: "View Incoming Cases", exact: true })
     .click();
   await expect(page).toHaveURL(/department=d3&agent=u3&bucket=incoming/);
-  await expect(page.locator(".record-count")).toHaveText(incoming + " records");
-  await expect(page.getByLabel("Case department", { exact: true })).toHaveValue(
-    "d3",
+  await expect(page.getByText(/Reporting snapshot ·/)).toBeVisible();
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "Filter by" });
+  await expect(panel.getByRole("status")).toHaveText(
+    `${incoming} matching ${incoming === "1" ? "case" : "cases"}`,
   );
+  await panel
+    .getByRole("textbox", { name: "Search filters" })
+    .fill("Technical Services");
+  await expect(
+    panel.getByRole("checkbox", { name: "Technical Services" }),
+  ).toBeChecked();
+  await panel
+    .getByRole("textbox", { name: "Search filters" })
+    .fill("Miguel Santos");
+  await expect(
+    panel.getByRole("checkbox", { name: "Miguel Santos" }),
+  ).toBeChecked();
+  await panel.getByRole("button", { name: "Clear filters" }).click();
+  await expect(page).toHaveURL(/bucket=incoming/);
+  await expect(page.getByText(/Reporting snapshot ·/)).toBeVisible();
+  const countAfterClear = Number(
+    (await panel.getByRole("status").innerText()).split(" ")[0],
+  );
+  expect(countAfterClear).toBeGreaterThanOrEqual(Number(incoming));
+  await page.getByRole("button", { name: "Clear reporting snapshot" }).click();
+  await expect(page).toHaveURL(/\/cases$/);
 
   await page.goto("/dashboard");
   await page
@@ -302,9 +325,11 @@ test("quick case export includes the search results across pages", async ({
       exact: true,
     })
     .fill("Unexpected adjustment");
-  const count = Number(
-    (await page.locator(".record-count").innerText()).split(" ")[0],
-  );
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  const matchingCases = page
+    .getByRole("complementary", { name: "Filter by" })
+    .getByRole("status");
+  const count = Number((await matchingCases.innerText()).split(" ")[0]);
   expect(count).toBeGreaterThan(10);
   const pending = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export", exact: true }).click();
@@ -327,7 +352,7 @@ test("quick case export includes the search results across pages", async ({
       exact: true,
     }),
   ).toHaveValue("");
-  await expect(page.locator(".record-count")).toHaveText("360 records");
+  await expect(matchingCases).toHaveText("360 matching cases");
   await page.goto("/reports");
   await page.getByLabel("From", { exact: true }).fill("");
   await expect(

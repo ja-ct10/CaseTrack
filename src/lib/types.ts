@@ -373,13 +373,22 @@ export interface DateRange {
   from: string;
   to: string;
 }
-export interface Filters extends DateRange {
-  departmentId?: string;
-  agentId?: string;
-  category?: string;
-  status?: string;
-  priority?: string;
-}
+export const CASE_FILTER_FIELDS = [
+  "status",
+  "priority",
+  "category",
+  "departmentId",
+  "agentId",
+] as const;
+export type CaseFilterField = (typeof CASE_FILTER_FIELDS)[number];
+export type CaseFilterSelections = Partial<Record<CaseFilterField, string[]>>;
+export type Filters = DateRange & Partial<Record<CaseFilterField, string>>;
+export type CaseFilterCriteria = Partial<DateRange> &
+  Partial<Record<CaseFilterField, string | readonly string[]>> & {
+    receivedRange?: DateRange;
+  };
+export type ReceivedDatePreset =
+  "any" | "today" | "yesterday" | "week" | "month" | "year" | "custom";
 export type CaseInput = Omit<
   CaseRecord,
   | "id"

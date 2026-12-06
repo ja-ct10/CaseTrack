@@ -3,9 +3,11 @@ import {
   useMemo,
   useState,
   useEffect,
+  type ReactElement,
   type ReactNode,
   type RefObject,
   type ButtonHTMLAttributes,
+  type ComponentPropsWithRef,
 } from "react";
 import {
   ArrowDown,
@@ -58,7 +60,7 @@ export function Btn({
   variant = "secondary",
   className,
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & {
+}: ComponentPropsWithRef<"button"> & {
   variant?: "primary" | "secondary" | "ghost" | "danger";
 }) {
   return (
@@ -107,6 +109,22 @@ export function Hint({ text }: { text: string }) {
           </button>
         </TooltipTrigger>
         <TooltipContent className="hint-content">{text}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
+}
+export function ControlTooltip({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactElement;
+}) {
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>{children}</TooltipTrigger>
+        <TooltipContent>{label}</TooltipContent>
       </Tooltip>
     </TooltipProvider>
   );
@@ -520,6 +538,8 @@ export function DataTable<T extends { id: string }>({
   pageSize = 10,
   toolbar,
   exportRowsRef,
+  controlledSearch,
+  renderLayout,
 }: {
   data: T[];
   columns: Col<T>[];
@@ -534,8 +554,16 @@ export function DataTable<T extends { id: string }>({
   pageSize?: number;
   toolbar?: ReactNode;
   exportRowsRef?: RefObject<(() => T[]) | null>;
+  controlledSearch?: { value: string; onChange: (value: string) => void };
+  renderLayout?: (parts: {
+    searchField: ReactNode;
+    columnSettings: ReactNode;
+    tableBody: ReactNode;
+    matchedRows: T[];
+  }) => ReactNode;
 }) {
-  const [search, setSearch] = useState("");
+  const [internalSearch, setInternalSearch] = useState("");
+  const search = controlledSearch?.value ?? internalSearch;
   const [sorting, setSorting] = useState<SortingState>([]);
   const [visibility, setVisibility] = useState<VisibilityState>(() =>
     Object.fromEntries(
@@ -645,7 +673,8 @@ export function DataTable<T extends { id: string }>({
     setSelection({});
   }
   const updateSearch = (value: string) => {
-    setSearch(value);
+    if (controlledSearch) controlledSearch.onChange(value);
+    else setInternalSearch(value);
     if (selectionSize > 0) setSelection({});
   };
   useEffect(() => {
@@ -656,52 +685,61 @@ export function DataTable<T extends { id: string }>({
       if (exportRowsRef) exportRowsRef.current = null;
     };
   }, [exportRowsRef, table]);
-  return (
-    <div className="data-table">
-      <div className="table-toolbar">
-        <label className="search-field">
-          <Search size={15} />
-          <input
-            aria-label={searchPlaceholder}
-            placeholder={searchPlaceholder}
-            value={search}
-            onChange={(e) => updateSearch(e.target.value)}
-          />
-          {search && (
-            <button aria-label="Clear search" onClick={() => updateSearch("")}>
-              <X size={13} />
-            </button>
-          )}
-        </label>
-        <div className="toolbar-right">
-          {toolbar}
-          <span className="record-count">
-            {table.getFilteredRowModel().rows.length} records
-          </span>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Btn>
-                <Columns3 size={14} />
-                <span className="hide-mobile">Columns</span>
-              </Btn>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {table
-                .getAllLeafColumns()
-                .filter((c) => c.getCanHide())
-                .map((c) => (
-                  <DropdownMenuCheckboxItem
-                    key={c.id}
-                    checked={c.getIsVisible()}
-                    onCheckedChange={(v) => c.toggleVisibility(v)}
-                  >
-                    {columns.find((x) => x.key === c.id)?.label || c.id}
-                  </DropdownMenuCheckboxItem>
-                ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </div>
+  const searchField = (
+    <label className="search-field">
+      <Search size={15} aria-hidden="true" />
+      <input
+        aria-label={searchPlaceholder}
+        placeholder={searchPlaceholder}
+        value={search}
+        onChange={(e) => updateSearch(e.target.value)}
+      />
+      {search && (
+        <button
+          type="button"
+          aria-label="Clear search"
+          onClick={() => updateSearch("")}
+        >
+          <X size={13} aria-hidden="true" />
+        </button>
+      )}
+    </label>
+  );
+  const columnTrigger = (
+    <DropdownMenuTrigger asChild>
+      <Btn aria-label={renderLayout ? "Columns" : undefined}>
+        <Columns3 size={14} aria-hidden="true" />
+        <span className="hide-mobile">Columns</span>
+      </Btn>
+    </DropdownMenuTrigger>
+  );
+  const columnSettings = (
+    <DropdownMenu>
+      {renderLayout ? (
+        <ControlTooltip label="Column visibility">
+          {columnTrigger}
+        </ControlTooltip>
+      ) : (
+        columnTrigger
+      )}
+      <DropdownMenuContent align="end">
+        {table
+          .getAllLeafColumns()
+          .filter((c) => c.getCanHide())
+          .map((c) => (
+            <DropdownMenuCheckboxItem
+              key={c.id}
+              checked={c.getIsVisible()}
+              onCheckedChange={(v) => c.toggleVisibility(v)}
+            >
+              {columns.find((x) => x.key === c.id)?.label || c.id}
+            </DropdownMenuCheckboxItem>
+          ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+  const tableBody = (
+    <>
       <div className="table-scroll">
         <table>
           <thead>
@@ -809,6 +847,35 @@ export function DataTable<T extends { id: string }>({
           selectedIds,
           clearSelection: () => table.resetRowSelection(true),
         })}
+    </>
+  );
+  if (renderLayout) {
+    return (
+      <div className="data-table">
+        {renderLayout({
+          searchField,
+          columnSettings,
+          tableBody,
+          matchedRows: table
+            .getSortedRowModel()
+            .rows.map((row) => row.original),
+        })}
+      </div>
+    );
+  }
+  return (
+    <div className="data-table">
+      <div className="table-toolbar">
+        {searchField}
+        <div className="toolbar-right">
+          {toolbar}
+          <span className="record-count">
+            {table.getFilteredRowModel().rows.length} records
+          </span>
+          {columnSettings}
+        </div>
+      </div>
+      {tableBody}
     </div>
   );
 }

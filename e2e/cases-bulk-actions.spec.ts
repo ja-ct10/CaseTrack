@@ -112,15 +112,13 @@ test("case selection tracks each page and clears with changes to the result scop
   await page.getByRole("button", { name: "Clear search" }).click();
   await expect(bar).toBeHidden();
   await rows.first().check();
-  await page
-    .getByLabel("Case status", { exact: true })
-    .selectOption("Assigned");
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "Filter by" });
+  await panel.getByRole("checkbox", { name: "Assigned", exact: true }).check();
   await expect(bar).toBeHidden();
   await rows.first().check();
-  await page.getByRole("button", { name: "Filters", exact: true }).click();
-  await page
-    .getByRole("combobox", { name: "Priority", exact: true })
-    .selectOption("High");
+  await panel.locator("summary").getByText("Priority", { exact: true }).click();
+  await panel.getByRole("checkbox", { name: "High", exact: true }).check();
   await expect(bar).toBeHidden();
   await rows.first().check();
   await page.getByRole("button", { name: "Clear filters" }).click();

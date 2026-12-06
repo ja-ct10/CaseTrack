@@ -3,6 +3,8 @@ import type {
   CaseRecord,
   Employee,
   Filters,
+  CaseFilterCriteria,
+  DateRange,
   Module,
   Permission,
   CapacityInputs,
@@ -11,6 +13,7 @@ import type {
   ActionItem,
   Report,
 } from "./types";
+import { CASE_FILTER_FIELDS } from "./types";
 import {
   DAY,
   daysOld,
@@ -20,6 +23,7 @@ import {
   localDay,
   number,
   startOfDay,
+  validRange,
 } from "./dates";
 export const isActive = (status: Status | string) =>
   !["Resolved", "Closed"].includes(status);
@@ -204,26 +208,36 @@ export function snapshotAt(s: AppState, c: CaseRecord, cutoff: string) {
 }
 export function filterCases(
   s: AppState,
-  f: Partial<Filters>,
+  f: CaseFilterCriteria,
   snapshot = false,
   now = Date.now(),
 ) {
   const cutoff = f.to
     ? iso(Math.min(now, new Date(endOfDay(f.to)).getTime()))
     : iso(now);
+  const received =
+    f.receivedRange && validRange(f.receivedRange.from, f.receivedRange.to)
+      ? f.receivedRange
+      : undefined;
   return visibleCases(s)
     .map((c) => (snapshot ? snapshotAt(s, c, cutoff) : c))
     .filter((c): c is CaseRecord => !!c)
     .filter(
       (c) =>
-        (!f.departmentId || c.departmentId === f.departmentId) &&
-        (!f.agentId || c.agentId === f.agentId) &&
-        (!f.category || c.category === f.category) &&
-        (!f.status || c.status === f.status) &&
-        (!f.priority || c.priority === f.priority),
+        (!received || inRange(c.receivedAt, received.from, received.to)) &&
+        CASE_FILTER_FIELDS.every((field) => {
+          const selected = f[field];
+          return typeof selected === "string"
+            ? !selected || c[field] === selected
+            : !selected?.length || selected.includes(c[field]);
+        }),
     );
 }
-export function metrics(s: AppState, f: Filters, now = Date.now()) {
+export function metrics(
+  s: AppState,
+  f: CaseFilterCriteria & DateRange,
+  now = Date.now(),
+) {
   const cutoff = iso(Math.min(now, new Date(endOfDay(f.to)).getTime()));
   const cases = filterCases(s, f, true, now);
   const ids = new Set(cases.map((c) => c.id));
@@ -280,12 +294,12 @@ export function metrics(s: AppState, f: Filters, now = Date.now()) {
 
 export function selectCaseBucket(
   s: AppState,
-  f: Partial<Filters>,
+  f: CaseFilterCriteria,
   bucket = "",
   now = Date.now(),
 ) {
   if (f.from && f.to) {
-    const m = metrics(s, f as Filters, now);
+    const m = metrics(s, { ...f, from: f.from, to: f.to }, now);
     switch (bucket) {
       case "incoming":
         return m.incomingCases;

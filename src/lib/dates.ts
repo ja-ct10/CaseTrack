@@ -1,4 +1,4 @@
-import type { SlaPolicy } from "./types";
+import type { DateRange, ReceivedDatePreset, SlaPolicy } from "./types";
 export const TZ = "Asia/Manila";
 export const DAY = 86400000;
 export function validRange(from: string, to: string) {
@@ -85,6 +85,28 @@ export function periodRange(period: string, now = Date.now()) {
   if (period === "Monthly") from = today.slice(0, 7) + "-01";
   if (period === "Yearly") from = today.slice(0, 4) + "-01-01";
   return { from, to: today };
+}
+export function receivedDateRange(
+  preset: ReceivedDatePreset,
+  custom: DateRange,
+  now: number,
+): DateRange | undefined {
+  switch (preset) {
+    case "today":
+      return periodRange("Daily", now);
+    case "yesterday": {
+      const day = localDay(now - DAY);
+      return { from: day, to: day };
+    }
+    case "week":
+      return periodRange("Weekly", now);
+    case "month":
+      return periodRange("Monthly", now);
+    case "year":
+      return periodRange("Yearly", now);
+    case "custom":
+      return validRange(custom.from, custom.to) ? custom : undefined;
+  }
 }
 export function timeLeft(at: string, now = Date.now()) {
   const minutes = Math.round((new Date(at).getTime() - now) / 60000);

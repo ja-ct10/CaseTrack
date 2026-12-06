@@ -1,4 +1,8 @@
-import type { Filters } from "./types";
+import {
+  CASE_FILTER_FIELDS,
+  type CaseFilterSelections,
+  type Filters,
+} from "./types";
 import { validRange } from "./dates";
 
 type Query = { get: (name: string) => string | null };
@@ -15,6 +19,21 @@ export function readFilters(query: Query): Filters {
     category: query.get("category") || "",
     status: query.get("status") || "",
     priority: query.get("priority") || "",
+  };
+}
+
+export function readCasesQuery(query: Query) {
+  const filters = readFilters(query);
+  const selections: CaseFilterSelections = {};
+  for (const field of CASE_FILTER_FIELDS) {
+    const value = filters[field];
+    if (value) selections[field] = [value];
+  }
+  return {
+    from: filters.from,
+    to: filters.to,
+    bucket: query.get("bucket") || "",
+    selections,
   };
 }
 
