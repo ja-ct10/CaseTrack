@@ -18,6 +18,7 @@ import { uid } from "@/lib/engine";
 import { can, employeeName, visibleCases } from "@/lib/selectors";
 import { dateTime, datetimeInput, fromInput, iso } from "@/lib/dates";
 import type { Workflow } from "@/lib/types";
+import { validateCondition } from "@/lib/workflow-definition";
 import {
   Badge,
   Btn,
@@ -58,12 +59,20 @@ export function WorkflowsPage() {
     {
       key: "name",
       label: "Workflow",
-      render: (w) => (
-        <div className="subject-cell">
-          <strong>{w.name}</strong>
-          <span>{w.description}</span>
-        </div>
-      ),
+      render: (w) => {
+        const issue = validateCondition(s, w)[0];
+        return (
+          <div className="subject-cell">
+            <strong>{w.name}</strong>
+            <span>{w.description}</span>
+            {issue && (
+              <span className="field-error">
+                Condition needs correction. {issue.message}
+              </span>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: "trigger",

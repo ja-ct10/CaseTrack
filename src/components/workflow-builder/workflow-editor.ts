@@ -1,8 +1,11 @@
 import {
   DEFAULT_WORKFLOW_SCHEDULE,
+  conditionField,
+  conditionOperatorOptions,
+  resolvedConditionOperator,
   type WorkflowBranch,
 } from "@/lib/workflow-definition";
-import type { Workflow, WorkflowAction } from "@/lib/types";
+import type { Workflow, WorkflowAction, WorkflowCondition } from "@/lib/types";
 
 export type EditorAction = WorkflowAction & { editorId: string };
 export type WorkflowDraft = Omit<Workflow, WorkflowBranch> & {
@@ -32,7 +35,7 @@ export function createDraft(
     description: "",
     trigger: "New case received",
     field: "Case priority",
-    operator: "equals",
+    operator: conditionOperatorOptions("Case priority")[0].value,
     value: "High",
     active: false,
     schedule: DEFAULT_WORKFLOW_SCHEDULE,
@@ -44,6 +47,26 @@ export function createDraft(
     ...initial,
     yes: initial.yes.map(createEditorAction),
     no: initial.no.map(createEditorAction),
+  };
+}
+
+export function changeConditionField(
+  previous: WorkflowCondition,
+  field: string,
+): WorkflowCondition {
+  const options = conditionOperatorOptions(field);
+  if (field === previous.field || !options.length) return previous;
+  const current = resolvedConditionOperator(previous);
+  const compatible = options.find((option) => option.value === current);
+  const sameField = conditionField(field) === conditionField(previous.field);
+  return {
+    field,
+    operator: compatible
+      ? sameField
+        ? previous.operator
+        : compatible.value
+      : options[0].value,
+    value: sameField ? previous.value : "",
   };
 }
 

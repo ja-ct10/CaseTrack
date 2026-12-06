@@ -1,4 +1,10 @@
-import { validateWorkflow } from "./workflow-definition";
+import {
+  conditionField,
+  parseConditionNumber,
+  resolvedConditionOperator,
+  validateCondition,
+  validateWorkflow,
+} from "./workflow-definition";
 import type {
   AppState,
   CaseRecord,
@@ -389,37 +395,70 @@ function condition(
   at: string,
   endorsementId?: string,
 ) {
-  const values: Record<string, string | number> = {
+  const operator = resolvedConditionOperator(w);
+  const config = conditionField(w.field);
+  if (config?.kind === "number") {
+    const target = parseConditionNumber(config, w.value);
+    if (target === undefined) return false;
+
+    let actual = daysOld(c.receivedAt, new Date(at).getTime());
+    if (w.field === "Employee workload") {
+      const employee = s.employees.find((u) => u.id === c.agentId);
+      actual = 0;
+      if (employee?.capacity) {
+        const { load, active } = workload(s, employee);
+        // Keep the original arithmetic for stored operators. Multiplying first
+        // makes exact thresholds such as 29 active cases per 100 compare as 29%.
+        const legacy =
+          w.operator === "greater than" ||
+          w.operator === "equals" ||
+          w.operator === "is";
+        actual = legacy ? load : (active * 100) / employee.capacity;
+      }
+    }
+
+    switch (operator) {
+      case "num_eq":
+        return actual === target;
+      case "gt":
+        return actual > target;
+      case "lt":
+        return actual < target;
+      case "gte":
+        return actual >= target;
+      case "lte":
+        return actual <= target;
+      default:
+        return false;
+    }
+  }
+
+  const values: Record<string, string> = {
     "Case category": c.category,
     "Case priority": c.priority,
     "Case status": c.status,
     Department: c.departmentId,
     "Assigned department": c.departmentId,
     "Assigned agent": c.agentId,
-    "Case age": daysOld(c.receivedAt, new Date(at).getTime()),
     "SLA status": !c.sla
       ? "No policy"
       : isActive(c.status) && c.dueAt < at
         ? "Overdue"
         : "Within SLA",
-    "Employee workload":
-      w.field === "Employee workload" &&
-      s.employees.find((u) => u.id === c.agentId)
-        ? workload(
-            s,
-            s.employees.find((u) => u.id === c.agentId)!,
-          ).load
-        : 0,
     "Endorsement status":
       s.endorsements.find(
         (e) => e.caseId === c.id && (!endorsementId || e.id === endorsementId),
       )?.status || "None",
   };
-  if (w.value === "Any") return true;
-  if (w.value === "Unresolved") return isActive(c.status);
-  if (w.operator === "greater than")
-    return Number(values[w.field]) > Number(w.value);
-  return String(values[w.field]) === w.value;
+  let matches = values[w.field] === w.value;
+  if (
+    w.value === "Any" &&
+    ["Department", "Assigned department"].includes(w.field)
+  )
+    matches = true;
+  if (w.value === "Unresolved" && w.field === "Case status")
+    matches = isActive(c.status);
+  return operator === "neq" ? !matches : matches;
 }
 function executeWorkflow(
   s: AppState,
@@ -437,15 +476,17 @@ function executeWorkflow(
     details = "";
   const backup = structuredClone(s);
   try {
-    const actions = c
-      ? condition(s, w, c, at, endorsementId)
-        ? w.yes
-        : w.no
-      : w.yes;
+    const conditionIssue = c && validateCondition(s, w)[0];
+    const actions = conditionIssue
+      ? []
+      : c && !condition(s, w, c, at, endorsementId)
+        ? w.no
+        : w.yes;
     if (!actions.length) {
       result = "Skipped";
-      details =
-        "Condition did not match and no alternate actions are configured.";
+      details = conditionIssue
+        ? "Condition needs correction. " + conditionIssue.message
+        : "The selected branch has no actions.";
     }
     for (const a of actions) {
       if (a.type === "Generate operational report") {
@@ -1074,10 +1115,12 @@ export function applyCommand(
       requirePermission(s, "workflows");
       const w = s.workflows.find((w) => w.id === command.id);
       if (!w) throw new Error("Workflow not found.");
+      const sample = s.cases.find((c) => c.id === command.caseId);
+      if (!sample) throw new Error("Choose an existing sample case.");
       executeWorkflow(
         s,
         w,
-        s.cases.find((c) => c.id === command.caseId),
+        sample,
         command.at || at,
         "Manual test",
         uid("manual"),

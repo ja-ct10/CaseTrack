@@ -3653,6 +3653,10 @@ th {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.workflow-node-card[data-kind="condition"] .workflow-node-summary {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .workflow-node-issue { display: inline-flex; align-items: center; gap: 4px; color: var(--red); font-size: 10px; }
 .workflow-drag-grip {
   display: grid;

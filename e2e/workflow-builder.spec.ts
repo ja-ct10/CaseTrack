@@ -280,6 +280,172 @@ test("drag, reorder, duplicate, undo, redo and zoom on the workflow canvas", asy
   });
 });
 
+test("condition controls and summaries follow field changes, library clicks and drops", async ({
+  page,
+}) => {
+  await page.goto("/workflows/w1/edit");
+  const canvas = page.getByLabel("Scrollable workflow graph");
+  const node = canvas.getByRole("button", { name: /^condition /i });
+  const inspector = page.getByRole("complementary", {
+    name: "Step configuration",
+  });
+  const library = page.getByRole("complementary", { name: "Step library" });
+  const field = inspector.getByLabel("Condition field");
+  const operator = inspector.getByLabel("Condition operator");
+  const value = inspector.getByLabel("Condition value");
+  const numericLabels = [
+    "is equal to",
+    "is greater than",
+    "is less than",
+    "is at least",
+    "is at most",
+  ];
+
+  await expect(node).toContainText("matches every case");
+  await node.click();
+  await field.selectOption("Case priority");
+  await expect(operator.locator("option")).toHaveText(["is", "is not"]);
+  await expect(operator).toHaveValue("eq");
+  await operator.selectOption({ label: "is not" });
+  await value.selectOption("Critical");
+  await expect(node).toContainText("is not Critical");
+
+  await field.selectOption("Assigned agent");
+  await expect(operator).toHaveValue("neq");
+  await expect(value).toHaveValue("");
+  await operator.selectOption({ label: "is" });
+  await value.selectOption({ label: "Miguel Santos" });
+  await expect(node).toContainText("is Miguel Santos");
+
+  await library
+    .getByRole("button", { name: "Conditions", exact: true })
+    .click();
+  await library.getByRole("button", { name: "Case age", exact: true }).click();
+  await expect(field).toHaveValue("Case age");
+  await expect(operator.locator("option")).toHaveText(numericLabels);
+  await expect(operator).toHaveValue("num_eq");
+  await expect(value).toHaveValue("");
+  await expect(value).toHaveAttribute("type", "number");
+  await expect(value).toHaveAttribute("min", "0");
+  await expect(value).toHaveAttribute("step", "1");
+  await expect(inspector.getByText("days", { exact: true })).toBeVisible();
+  await value.fill("7.5");
+  await page.getByRole("button", { name: "Validate", exact: true }).click();
+  await expect(value).toHaveAttribute("aria-invalid", "true");
+  await expect(
+    inspector.getByText("Enter a non-negative whole number of days."),
+  ).toBeVisible();
+  await value.fill("7");
+  await operator.selectOption({ label: "is greater than" });
+  await expect(node).toContainText("is greater than 7 days");
+
+  await library
+    .getByRole("button", { name: "Employee workload", exact: true })
+    .dragTo(node);
+  await expect(field).toHaveValue("Employee workload");
+  await expect(operator).toHaveValue("gt");
+  await expect(value).toHaveValue("");
+  await expect(value).toHaveAttribute("step", "any");
+  await expect(inspector.getByText("%", { exact: true })).toBeVisible();
+  await operator.selectOption({ label: "is at least" });
+  await value.fill("125.5");
+  await expect(node).toContainText("is at least 125.5%");
+  await page.getByRole("button", { name: "Validate", exact: true }).click();
+  await expect(
+    page.getByText("Workflow configuration is valid."),
+  ).toBeVisible();
+
+  await field.selectOption("Department");
+  await expect(operator).toHaveValue("eq");
+  await expect(value).toHaveValue("");
+  await value.selectOption({ label: "Customer Advocacy" });
+  await expect(node).toContainText("is Customer Advocacy");
+});
+
+test("flags an incompatible saved condition and persists an explicit correction", async ({
+  page,
+}) => {
+  const state = makeSeed();
+  const legacy = state.workflows[0];
+  legacy.operator = "greater than";
+  legacy.active = false;
+  await page.addInitScript(
+    ({ key, initial }) => {
+      if (!localStorage.getItem(key))
+        localStorage.setItem(key, JSON.stringify(initial));
+    },
+    { key: WORKFLOW_STORAGE, initial: state },
+  );
+  const getStored = () =>
+    page.evaluate(
+      ({ key, id }) => {
+        const data = JSON.parse(localStorage.getItem(key)!);
+        return data.workflows.find(
+          (workflow: { id: string }) => workflow.id === id,
+        );
+      },
+      { key: WORKFLOW_STORAGE, id: legacy.id },
+    );
+
+  await page.goto("/workflows");
+  const row = page.getByRole("row", { name: /workload-based assignment/i });
+  await expect(row.getByText(/condition needs correction/i)).toBeVisible();
+  await row.getByRole("button", { name: "Activate", exact: true }).click();
+  await expect(
+    page.getByText("Choose a compatible operator for this condition.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  expect(await getStored()).toMatchObject({
+    active: false,
+    operator: "greater than",
+    value: "Any",
+  });
+
+  await row
+    .getByRole("link", { name: "Edit Workload-based assignment" })
+    .click();
+  const save = page.getByRole("button", { name: "Save workflow" });
+  const inspector = page.getByRole("complementary", {
+    name: "Step configuration",
+  });
+  const node = page
+    .getByLabel("Scrollable workflow graph")
+    .getByRole("button", { name: /^condition /i });
+  await expect(node).toContainText("Needs attention");
+  await node.click();
+  await expect(inspector.getByLabel("Condition operator")).toHaveAttribute(
+    "aria-invalid",
+    "true",
+  );
+  await save.click();
+  await expect(page).toHaveURL(/\/workflows\/w1\/edit$/);
+  expect(await getStored()).toMatchObject({
+    active: false,
+    operator: "greater than",
+  });
+
+  await inspector
+    .getByLabel("Condition operator")
+    .selectOption({ label: "is not" });
+  await expect(node).toContainText("matches no cases");
+  await save.click();
+  await expect(page).toHaveURL(/\/workflows$/);
+  expect(await getStored()).toMatchObject({
+    active: false,
+    operator: "neq",
+    value: "Any",
+  });
+  await row.getByRole("button", { name: "Activate", exact: true }).click();
+  await expect(
+    row.getByRole("button", { name: "Pause", exact: true }),
+  ).toBeVisible();
+  await page.goto("/workflows/w1/edit");
+  await expect(node).toContainText("matches no cases");
+  await node.click();
+  await expect(inspector.getByLabel("Condition operator")).toHaveValue("neq");
+});
+
 test("validates scheduled workflows without execution and preserves the draft on storage failure", async ({
   page,
 }) => {

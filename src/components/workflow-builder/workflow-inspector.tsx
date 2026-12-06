@@ -5,21 +5,17 @@ import { Btn } from "../shared";
 import { moduleLink } from "@/lib/navigation";
 import { WEEKDAYS } from "@/lib/scheduling";
 import { can } from "@/lib/selectors";
-import {
-  ACTION_TYPES,
-  TRIGGERS,
-  type AppState,
-  type Workflow,
-} from "@/lib/types";
+import { ACTION_TYPES, TRIGGERS, type AppState } from "@/lib/types";
 import {
   CONDITION_FIELDS,
-  CONDITION_OPERATORS,
   SCHEDULED_TRIGGER,
   actionValueField,
   allowedWorkflowAction,
   branchLabel,
-  conditionValueOptions,
+  conditionField,
+  conditionOperatorOptions,
   parseWorkflowSchedule,
+  resolvedConditionOperator,
   workflowUsesReportSchedule,
   type WorkflowIssue,
 } from "@/lib/workflow-definition";
@@ -94,12 +90,14 @@ function ChoiceControl({
   value,
   options,
   placeholder,
+  unavailableLabel,
   onChange,
 }: {
   control: ControlProps;
   value: string;
   options: readonly Choice[];
   placeholder?: string;
+  unavailableLabel?: string;
   onChange: (value: string) => void;
 }) {
   const entries = options.map((option) =>
@@ -116,7 +114,7 @@ function ChoiceControl({
       {placeholder && <option value="">{placeholder}</option>}
       {missing && (
         <option value={value} disabled>
-          Unavailable · {value}
+          {unavailableLabel ?? "Unavailable · " + value}
         </option>
       )}
       {entries.map((entry) => (
@@ -170,7 +168,9 @@ export function WorkflowInspector({
     return () => cancelAnimationFrame(frame);
   }, [focusField]);
 
-  const choices = conditionValueOptions(state, draft.field);
+  const condition = conditionField(draft.field);
+  const operators = conditionOperatorOptions(draft.field);
+  const selectedOperator = resolvedConditionOperator(draft);
   const { day, time } = parseWorkflowSchedule(draft.schedule);
   const scheduled = draft.trigger === SCHEDULED_TRIGGER;
   const linkedTiming = scheduled && workflowUsesReportSchedule(draft);
@@ -325,11 +325,17 @@ export function WorkflowInspector({
           {(control) => (
             <ChoiceControl
               control={control}
-              value={draft.operator}
-              options={CONDITION_OPERATORS}
-              onChange={(operator) =>
-                patch({ operator: operator as Workflow["operator"] })
+              value={selectedOperator ?? ""}
+              options={operators}
+              placeholder={
+                selectedOperator ? undefined : "Choose a compatible operator"
               }
+              onChange={(value) => {
+                const operator = operators.find(
+                  (option) => option.value === value,
+                );
+                if (operator) patch({ operator: operator.value });
+              }}
             />
           )}
         </InspectorField>
@@ -337,32 +343,45 @@ export function WorkflowInspector({
           field="value"
           label="Condition value"
           required
+          help={
+            condition?.kind === "number"
+              ? condition.step === 1
+                ? "Enter a whole number of days."
+                : "Enter a percentage of capacity."
+              : undefined
+          }
           errors={errors}
         >
           {(control) =>
-            choices ? (
+            condition?.kind === "number" ? (
+              <div className="row">
+                <input
+                  {...control}
+                  className="input"
+                  type="number"
+                  min={0}
+                  step={condition.step}
+                  value={draft.value}
+                  onChange={(event) =>
+                    patch({ value: event.target.value }, "condition-value")
+                  }
+                />
+                <span className="workflow-field-help" aria-hidden="true">
+                  {condition.unit}
+                </span>
+              </div>
+            ) : condition?.kind === "choice" ? (
               <ChoiceControl
                 control={control}
                 value={draft.value}
-                options={choices}
+                options={condition.values(state)}
                 placeholder="Choose condition value"
+                unavailableLabel={
+                  condition.reference ? "Unavailable reference" : undefined
+                }
                 onChange={(value) => patch({ value })}
               />
-            ) : (
-              <input
-                {...control}
-                className="input"
-                type="number"
-                step="any"
-                value={draft.value}
-                placeholder={
-                  draft.field === "Case age" ? "e.g. 7 days" : "e.g. 80%"
-                }
-                onChange={(event) =>
-                  patch({ value: event.target.value }, "condition-value")
-                }
-              />
-            )
+            ) : null
           }
         </InspectorField>
       </>

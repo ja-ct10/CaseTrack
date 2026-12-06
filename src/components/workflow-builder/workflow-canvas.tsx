@@ -25,7 +25,7 @@ import {
   actionValueField,
   allowedWorkflowAction,
   branchLabel,
-  conditionValueOptions,
+  formatCondition,
   parseWorkflowSchedule,
   type WorkflowBranch,
   type WorkflowIssue,
@@ -109,6 +109,7 @@ function NodeCard({
   return (
     <div
       className="workflow-node-card"
+      data-kind={kind}
       data-selected={selected || undefined}
       data-invalid={!!issue || undefined}
     >
@@ -267,10 +268,7 @@ export function WorkflowCanvas({
   const reportSchedule = [...draft.yes, ...draft.no].find(
     (action) => action.reportScheduleId,
   )?.reportScheduleId;
-  const conditionValue =
-    conditionValueOptions(state, draft.field)?.find(
-      (option) => option.value === draft.value,
-    )?.label ?? draft.value;
+  const condition = formatCondition(state, draft);
   const canDropAction = (branch: WorkflowBranch) =>
     drag?.kind === "move"
       ? drag.branch === branch
@@ -366,9 +364,9 @@ export function WorkflowCanvas({
               >
                 <NodeCard
                   kind="condition"
-                  label={draft.field}
+                  label={condition.label}
                   selected={selected === "condition"}
-                  summary={draft.operator + " " + (conditionValue || "…")}
+                  summary={condition.summary}
                   issue={
                     issues.find((issue) => issue.step === "condition")?.message
                   }

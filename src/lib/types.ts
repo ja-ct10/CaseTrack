@@ -212,14 +212,18 @@ export interface WorkflowAction {
   value: string;
   reportScheduleId?: string;
 }
-export interface Workflow {
+export type ConditionOperator =
+  "eq" | "neq" | "num_eq" | "gt" | "lt" | "gte" | "lte";
+export interface WorkflowCondition {
+  field: string;
+  operator: ConditionOperator | "equals" | "greater than" | "is";
+  value: string;
+}
+export interface Workflow extends WorkflowCondition {
   id: string;
   name: string;
   description: string;
   trigger: string;
-  field: string;
-  operator: "equals" | "greater than" | "is";
-  value: string;
   yes: WorkflowAction[];
   no: WorkflowAction[];
   active: boolean;

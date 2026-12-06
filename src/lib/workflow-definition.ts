@@ -6,8 +6,10 @@ import {
   STATUSES,
   TRIGGERS,
   type AppState,
+  type ConditionOperator,
   type Workflow,
   type WorkflowAction,
+  type WorkflowCondition,
 } from "./types";
 
 export const SCHEDULED_TRIGGER = "Scheduled time reached";
@@ -17,18 +19,6 @@ export const WORKFLOW_BRANCHES = ["yes", "no"] as const;
 export type WorkflowBranch = (typeof WORKFLOW_BRANCHES)[number];
 export const branchLabel = { yes: "TRUE", no: "FALSE" } as const;
 
-export const CONDITION_FIELDS = [
-  "Case category",
-  "Case priority",
-  "Case status",
-  "Department",
-  "Assigned agent",
-  "Case age",
-  "SLA status",
-  "Employee workload",
-  "Endorsement status",
-] as const;
-export const CONDITION_OPERATORS = ["equals", "greater than", "is"] as const;
 export const STATUS_ACTION_OPTIONS = [
   "In Progress",
   "Pending",
@@ -44,42 +34,195 @@ const agents = (state: AppState) =>
     .filter((employee) => employee.role === "CCR Agent")
     .map(({ id, name }) => ({ value: id, label: name }));
 
-export function conditionValueOptions(
-  state: AppState,
-  field: string,
-): Option[] | undefined {
-  switch (field) {
-    case "Case category":
-      return options(state.categories);
-    case "Case priority":
-      return options(PRIORITIES);
-    case "Case status":
-      return options(["Unresolved", ...STATUSES]);
-    case "Department":
-    case "Assigned department":
-      return [
-        { value: "Any", label: "Any" },
-        ...state.departments.map(({ id, name }) => ({
-          value: id,
-          label: name,
-        })),
-      ];
-    case "Assigned agent":
-      return agents(state);
-    case "SLA status":
-      return options(["Overdue", "Within SLA", "No policy"]);
-    case "Endorsement status":
-      return options([
+type ConditionField =
+  | { kind: "choice"; values: (state: AppState) => Option[]; reference?: true }
+  | { kind: "number"; unit: "days" | "%"; step: 1 | "any" };
+
+const conditionFields = {
+  "Case category": {
+    kind: "choice",
+    values: (state) => options(state.categories),
+  },
+  "Case priority": { kind: "choice", values: () => options(PRIORITIES) },
+  "Case status": {
+    kind: "choice",
+    values: () => options(["Unresolved", ...STATUSES]),
+  },
+  Department: {
+    kind: "choice",
+    reference: true,
+    values: (state) => [
+      { value: "Any", label: "Any" },
+      ...state.departments.map(({ id, name }) => ({ value: id, label: name })),
+    ],
+  },
+  "Assigned agent": { kind: "choice", values: agents, reference: true },
+  "Case age": { kind: "number", unit: "days", step: 1 },
+  "SLA status": {
+    kind: "choice",
+    values: () => options(["Overdue", "Within SLA", "No policy"]),
+  },
+  "Employee workload": { kind: "number", unit: "%", step: "any" },
+  "Endorsement status": {
+    kind: "choice",
+    values: () =>
+      options([
         "Pending",
         "Acknowledged",
         "In Progress",
         "Responded",
         "Completed",
         "None",
-      ]);
-    default:
+      ]),
+  },
+} satisfies Record<string, ConditionField>;
+
+export const CONDITION_FIELDS = Object.keys(conditionFields);
+
+export function conditionField(field: string): ConditionField | undefined {
+  const name = field === "Assigned department" ? "Department" : field;
+  return Object.hasOwn(conditionFields, name)
+    ? conditionFields[name as keyof typeof conditionFields]
+    : undefined;
+}
+
+type OperatorOption = { value: ConditionOperator; label: string };
+const choiceOperators: readonly OperatorOption[] = [
+  { value: "eq", label: "is" },
+  { value: "neq", label: "is not" },
+];
+const numericOperators: readonly OperatorOption[] = [
+  { value: "num_eq", label: "is equal to" },
+  { value: "gt", label: "is greater than" },
+  { value: "lt", label: "is less than" },
+  { value: "gte", label: "is at least" },
+  { value: "lte", label: "is at most" },
+];
+
+export function conditionOperatorOptions(
+  field: string,
+): readonly OperatorOption[] {
+  const config = conditionField(field);
+  if (!config) return [];
+  return config.kind === "number" ? numericOperators : choiceOperators;
+}
+
+export function parseConditionNumber(
+  config: ConditionField | undefined,
+  raw: string,
+) {
+  const value = raw.trim();
+  if (
+    config?.kind !== "number" ||
+    !/^-?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value)
+  )
+    return undefined;
+  const number = Number(value);
+  if (
+    !Number.isFinite(number) ||
+    number < 0 ||
+    (config.step === 1 && !Number.isInteger(number))
+  )
+    return undefined;
+  return number;
+}
+
+export function resolvedConditionOperator({
+  field,
+  operator,
+  value,
+}: WorkflowCondition): ConditionOperator | undefined {
+  const config = conditionField(field);
+  if (operator === "equals" || operator === "is") {
+    if (config?.kind === "number") {
+      const number = parseConditionNumber(config, value);
+      // Legacy numeric equality compared the exact string form of the case value.
+      if (number !== undefined && String(number) !== value) return undefined;
+      return "num_eq";
+    }
+    if (config?.kind !== "choice") return undefined;
+    // In old rules these two strings acted as global predicates, even in custom categories.
+    if (value === "Any" && config !== conditionFields.Department)
       return undefined;
+    if (value === "Unresolved" && field !== "Case status") return undefined;
+    return "eq";
   }
+  const id = operator === "greater than" ? "gt" : operator;
+  return conditionOperatorOptions(field).find((option) => option.value === id)
+    ?.value;
+}
+
+function specialConditionSummary(
+  field: string,
+  value: string,
+  negated: boolean,
+) {
+  switch (field) {
+    case "Case status":
+      if (value === "Unresolved")
+        return negated
+          ? "is resolved or closed"
+          : "is unresolved (neither resolved nor closed)";
+      break;
+    case "Department":
+    case "Assigned department":
+      if (value === "Any")
+        return negated
+          ? "matches no cases"
+          : "matches every case, including unassigned cases";
+      break;
+    case "SLA status":
+      if (value === "No policy")
+        return negated
+          ? "is not “No policy” (an SLA policy is assigned)"
+          : "is “No policy” (no SLA policy is assigned)";
+      break;
+    case "Endorsement status":
+      if (value === "None")
+        return negated
+          ? "is not “None” (a matching endorsement exists)"
+          : "is “None” (no matching endorsement)";
+      break;
+  }
+}
+
+export function formatCondition(state: AppState, condition: WorkflowCondition) {
+  const { field, value } = condition;
+  const label = field === "Assigned department" ? "Department" : field;
+  const config = conditionField(field);
+  if (!config) return { label, summary: "Choose a supported condition field" };
+  const operatorId = resolvedConditionOperator(condition);
+  const operator = conditionOperatorOptions(field).find(
+    (option) => option.value === operatorId,
+  );
+  if (!operator) return { label, summary: "Choose a compatible operator" };
+  const special = specialConditionSummary(
+    field,
+    value,
+    operator.value === "neq",
+  );
+  if (special) return { label, summary: special };
+  if (config.kind === "choice") {
+    const choice = config
+      .values(state)
+      .find((option) => option.value === value);
+    return {
+      label,
+      summary: choice
+        ? operator.label + " " + choice.label
+        : value
+          ? "Condition value is unavailable"
+          : "Choose a condition value",
+    };
+  }
+  const number = parseConditionNumber(config, value);
+  if (number === undefined)
+    return { label, summary: "Enter a valid condition value" };
+  const quantity =
+    config.unit === "%"
+      ? number + "%"
+      : number + (number === 1 ? " day" : " days");
+  return { label, summary: operator.label + " " + quantity };
 }
 
 const actionTextFields: Record<string, [string, string, string]> = {
@@ -197,6 +340,48 @@ export type WorkflowIssue = {
   message: string;
 };
 
+export function validateCondition(
+  state: AppState,
+  condition: WorkflowCondition,
+): WorkflowIssue[] {
+  const { field, value } = condition;
+  const config = conditionField(field);
+  if (!config)
+    return [
+      {
+        step: "condition",
+        field: "field",
+        message: "Choose a supported condition field.",
+      },
+    ];
+
+  const issues: WorkflowIssue[] = [];
+  if (!resolvedConditionOperator(condition))
+    issues.push({
+      step: "condition",
+      field: "operator",
+      message: "Choose a compatible operator for this condition.",
+    });
+  if (config.kind === "choice") {
+    if (!config.values(state).some((option) => option.value === value))
+      issues.push({
+        step: "condition",
+        field: "value",
+        message: "Choose a valid condition value.",
+      });
+  } else if (parseConditionNumber(config, value) === undefined) {
+    issues.push({
+      step: "condition",
+      field: "value",
+      message:
+        config.step === 1
+          ? "Enter a non-negative whole number of days."
+          : "Enter a non-negative percentage.",
+    });
+  }
+  return issues;
+}
+
 export function validateWorkflow(
   state: AppState,
   workflow: Workflow,
@@ -230,41 +415,7 @@ export function validateWorkflow(
         message: "Choose a valid Manila time.",
       });
   }
-  const supportedField =
-    CONDITION_FIELDS.some((field) => field === workflow.field) ||
-    workflow.field === "Assigned department";
-  if (!supportedField)
-    issues.push({
-      step: "condition",
-      field: "field",
-      message: "Choose a supported condition field.",
-    });
-  if (!CONDITION_OPERATORS.includes(workflow.operator))
-    issues.push({
-      step: "condition",
-      field: "operator",
-      message: "Choose a condition operator.",
-    });
-  if (supportedField) {
-    const values = conditionValueOptions(state, workflow.field);
-    if (values && !values.some((option) => option.value === workflow.value)) {
-      issues.push({
-        step: "condition",
-        field: "value",
-        message: "Choose a valid condition value.",
-      });
-    }
-    if (
-      !values &&
-      (!workflow.value.trim() || !Number.isFinite(Number(workflow.value)))
-    ) {
-      issues.push({
-        step: "condition",
-        field: "value",
-        message: "Enter a number.",
-      });
-    }
-  }
+  issues.push(...validateCondition(state, workflow));
   if (!workflow.yes.length && !workflow.no.length) {
     issues.push({
       step: "actions",

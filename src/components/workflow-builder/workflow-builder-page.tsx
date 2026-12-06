@@ -28,6 +28,7 @@ import {
   DEFAULT_WORKFLOW_SCHEDULE,
   SCHEDULED_TRIGGER,
   allowedWorkflowAction,
+  validateCondition,
   validateWorkflow,
   type WorkflowBranch,
   type WorkflowIssue,
@@ -39,6 +40,7 @@ import { WorkflowCanvas } from "./workflow-canvas";
 import { WorkflowInspector } from "./workflow-inspector";
 import { WorkflowLibrary } from "./workflow-library";
 import {
+  changeConditionField,
   createDraft,
   createEditorAction,
   moveAction,
@@ -160,13 +162,18 @@ function WorkflowEditor({
           (action) => action.editorId === selection.id,
         )
       : -1;
-  const selectedIssues = showIssues
-    ? issues.filter((issue) =>
-        typeof selection === "object"
-          ? issue.step === selection.branch && issue.index === index
-          : issue.step === selection,
-      )
-    : [];
+  const showSavedConditionIssues =
+    selection === "condition" &&
+    workflow &&
+    validateCondition(state, workflow).length > 0;
+  const selectedIssues =
+    showIssues || showSavedConditionIssues
+      ? issues.filter((issue) =>
+          typeof selection === "object"
+            ? issue.step === selection.branch && issue.index === index
+            : issue.step === selection,
+        )
+      : [];
 
   const update = (next: WorkflowDraft, group?: string) => {
     setHistory((before) => {
@@ -255,8 +262,7 @@ function WorkflowEditor({
         : {}),
     });
   const setCondition = (field: string) => {
-    if (field !== draft.field)
-      patch({ field, value: field === "Department" ? "Any" : "" });
+    if (field !== draft.field) patch(changeConditionField(draft, field));
   };
   const add = (type: string, { branch, index }: Insertion) => {
     if (!allowedWorkflowAction(draft.trigger, branch, type)) return;
