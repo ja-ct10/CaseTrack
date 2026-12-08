@@ -43,7 +43,6 @@ export const MODULES = [
   "forecasting",
   "workflows",
   "reports",
-  "processes",
   "users",
   "settings",
 ] as const;
@@ -292,32 +291,6 @@ export interface ReportSchedule {
   format: "CSV" | "Excel" | "PDF";
   active: boolean;
 }
-export interface Improvement {
-  id: string;
-  gap: string;
-  solution: string;
-  ownerId: string;
-  priority: Priority;
-  dueAt: string;
-  status: "Planned" | "In Progress" | "Implemented";
-}
-export interface ProcessDoc {
-  id: string;
-  name: string;
-  departmentId: string;
-  ownerId: string;
-  description: string;
-  status: "Documented" | "Under Review" | "Improved";
-  reviewedAt: string;
-  asIs: string[];
-  toBe: string[];
-  documents: string;
-  manual: string;
-  problems: string;
-  redundant: string;
-  improvements: Improvement[];
-  revisions: { at: string; by: string; text: string }[];
-}
 export interface CapacityInputs {
   volume: number;
   backlog: number;
@@ -362,7 +335,6 @@ export interface AppState {
   notices: Notice[];
   reports: Report[];
   schedules: ReportSchedule[];
-  processes: ProcessDoc[];
   policies: SlaPolicy[];
   categories: string[];
   sources: string[];

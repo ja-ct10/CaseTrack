@@ -111,13 +111,9 @@ export function makeSeed(now = Date.now()): AppState {
               ? ["View", "Edit"]
               : [];
           if (role === "Management")
-            allowed = [
-              "dashboard",
-              "team",
-              "forecasting",
-              "reports",
-              "processes",
-            ].includes(module)
+            allowed = ["dashboard", "team", "forecasting", "reports"].includes(
+              module,
+            )
               ? ["View", "Export"]
               : [];
           return [module, allowed];
@@ -505,63 +501,6 @@ export function makeSeed(now = Date.now()): AppState {
       schedule: "",
     },
   ];
-  const processes: AppState["processes"] = [
-    "Customer Concern Intake",
-    "Billing Concern Resolution",
-    "Partner Office Endorsement",
-    "Case Escalation and Follow-up",
-    "Operational Report Preparation",
-  ].map((name, i) => ({
-    id: "p" + (i + 1),
-    name,
-    departmentId: "d" + ((i % 4) + 1),
-    ownerId: "u" + (i + 2),
-    description:
-      "Standardize " +
-      name.toLowerCase() +
-      " to improve turnaround, accountability, and visibility.",
-    status: i === 0 ? "Improved" : i % 2 ? "Under Review" : "Documented",
-    reviewedAt: iso(now - (i + 1) * 7 * DAY),
-    asIs: [
-      "Customer concern received",
-      "Manual recording",
-      "Manual assignment",
-      "Manual follow-up",
-      "Case resolution",
-      "Manual report preparation",
-    ],
-    toBe: [
-      "Customer concern received",
-      "Centralized case recording",
-      "Workload-based assignment",
-      "Automated monitoring and follow-up",
-      "Case resolution",
-      "Automated reporting",
-    ],
-    documents: "Case intake form, supporting account records, partner response",
-    manual:
-      "Copying case details between spreadsheets and sending follow-up emails.",
-    problems: "No shared view of ownership or outstanding partner responses.",
-    redundant: "Re-entering case details during weekly consolidation.",
-    improvements: [
-      {
-        id: "imp" + i,
-        gap: "Repeated manual consolidation",
-        solution: "Use the shared case dataset and scheduled report preview",
-        ownerId: "u2",
-        priority: i % 2 ? "High" : "Medium",
-        dueAt: iso(now + (i + 1) * 5 * DAY),
-        status: i === 0 ? "Implemented" : i % 2 ? "In Progress" : "Planned",
-      },
-    ],
-    revisions: [
-      {
-        at: iso(now - (i + 1) * 7 * DAY),
-        by: "u2",
-        text: "Initial review and process mapping completed.",
-      },
-    ],
-  }));
   const state: AppState = {
     version: 1,
     seededAt: iso(now),
@@ -592,7 +531,6 @@ export function makeSeed(now = Date.now()): AppState {
         active: true,
       },
     ],
-    processes,
     policies,
     categories: [...CATEGORIES],
     sources: [...SOURCES],

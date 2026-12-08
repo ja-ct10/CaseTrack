@@ -1,6 +1,16 @@
 import { expect, test, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import { makeSeed } from "../src/lib/seed";
-import { MODULES, type AppState, type Role } from "../src/lib/types";
+import {
+  MODULES,
+  PERMISSIONS,
+  ROLES,
+  type AppState,
+  type Role,
+} from "../src/lib/types";
+
+const STORAGE_KEY = "casetrack.demo.v1";
+const PROCESS_BACKUP_KEY = `${STORAGE_KEY}.processes-backup`;
 
 const labels: Record<string, string> = {
   dashboard: "Dashboard",
@@ -11,7 +21,6 @@ const labels: Record<string, string> = {
   forecasting: "Forecasting & Capacity",
   workflows: "Workflows",
   reports: "Reports & Analytics",
-  processes: "Process Documentation",
   users: "User Management",
   settings: "Settings",
 };
@@ -20,14 +29,14 @@ const roleModules: Record<Role, readonly string[]> = {
   "CCR Supervisor": MODULES.filter((id) => !["users", "settings"].includes(id)),
   "CCR Agent": ["dashboard", "cases", "actions", "endorsements"],
   "Partner Office Staff": ["cases", "endorsements"],
-  Management: ["dashboard", "team", "forecasting", "reports", "processes"],
+  Management: ["dashboard", "team", "forecasting", "reports"],
 };
 const groups = [
   { label: "Workspace", modules: ["dashboard", "cases", "actions"] },
   { label: "Operations", modules: ["endorsements", "team", "forecasting"] },
   {
     label: "Automation & Insights",
-    modules: ["workflows", "reports", "processes"],
+    modules: ["workflows", "reports"],
   },
   { label: "Administration", modules: ["users", "settings"] },
 ];
@@ -63,10 +72,13 @@ async function grantSupervisorAdministration(page: Page) {
 }
 
 async function seed(page: Page, state: AppState) {
-  await page.addInitScript((initial) => {
-    if (!localStorage.getItem("casetrack.demo.v1"))
-      localStorage.setItem("casetrack.demo.v1", JSON.stringify(initial));
-  }, state);
+  await page.addInitScript(
+    ({ key, initial }) => {
+      if (!localStorage.getItem(key))
+        localStorage.setItem(key, JSON.stringify(initial));
+    },
+    { key: STORAGE_KEY, initial: state },
+  );
 }
 
 test("Cases hides the Create case dropdown without Create permission", async ({
@@ -194,6 +206,170 @@ test("all five roles show only authorized modules and groups in every sidebar la
   }
 });
 
+test("the retired route redirects to the first module the user can view", async ({
+  page,
+}) => {
+  await page.goto("/processes?tab=library");
+  await expect(page).toHaveURL("/dashboard");
+  const automation = page.locator(".nav-group").filter({
+    has: page.getByText("Automation & Insights", { exact: true }),
+  });
+  await expect(automation.getByRole("link")).toHaveText([
+    "Workflows",
+    "Reports & Analytics",
+  ]);
+  await expect(page.locator('.primary-nav a[href="/processes"]')).toHaveCount(0);
+
+  await switchRole(page, "Partner Office Staff");
+  await page.goto("/processes");
+  await expect(page).toHaveURL("/cases");
+  await expect(
+    page.getByRole("heading", { name: "Cases", exact: true }),
+  ).toBeVisible();
+});
+
+test("legacy process records are archived and the rest of the saved workspace is preserved", async ({
+  page,
+}) => {
+  const state = makeSeed();
+  const at = state.seededAt;
+  state.cases[0].subject = "Edited case before upgrade";
+  state.workflows[0].name = "Custom saved workflow";
+  state.executions.push({
+    id: "legacy-run",
+    workflowId: state.workflows[0].id,
+    caseId: state.cases[0].id,
+    at,
+    trigger: state.workflows[0].trigger,
+    result: "Success",
+    details: "Saved workflow execution",
+    key: "legacy-run",
+    simulated: false,
+  });
+  state.reports[0].config.name = "Saved monthly report";
+  state.employees[1].name = "Saved Supervisor";
+  state.settings.organization = "Saved organization";
+  state.audit.push({ id: "legacy-audit", at, by: "u1", text: "process · save" });
+  state.permissions["CCR Supervisor"].cases = ["View", "Export"];
+  const processes = [{
+    id: "p-custom",
+    name: "Saved intake process",
+    departmentId: "d1",
+    ownerId: "u2",
+    description: "Intake review and handoff",
+    status: "Under Review",
+    reviewedAt: at,
+    asIs: ["Review incoming email"],
+    toBe: ["Review assigned case"],
+    documents: "Intake form",
+    manual: "Copy case details",
+    problems: "Manual handoff",
+    redundant: "Duplicate review",
+    improvements: [{
+      id: "imp-custom",
+      gap: "Missing handoff",
+      solution: "Assign a reviewer",
+      ownerId: "u2",
+      priority: "High",
+      dueAt: at,
+      status: "In Progress",
+    }],
+    revisions: [{ at, by: "u2", text: "Updated process steps" }],
+  }];
+  const grants = {
+    Administrator: [...PERMISSIONS],
+    "CCR Supervisor": ["View", "Edit"],
+    "CCR Agent": [],
+    "Partner Office Staff": [],
+    Management: ["View", "Export"],
+  };
+  const permissions = { ...state.permissions };
+  for (const role of ROLES) {
+    const legacyGrants = { ...permissions[role], processes: grants[role] };
+    permissions[role] = legacyGrants;
+  }
+  const legacy = { ...state, processes, permissions };
+  await seed(page, legacy);
+  await page.goto("/users");
+  await matrix(page);
+  await expect(page.locator(".permission-matrix tbody tr")).toHaveCount(10);
+  await expect(
+    page.getByRole("cell", { name: "Processes", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByLabel("CCR Supervisor cases View", { exact: true }),
+  ).toBeChecked();
+  await expect(
+    page.getByLabel("CCR Supervisor cases Create", { exact: true }),
+  ).not.toBeChecked();
+
+  const expectedState = JSON.parse(JSON.stringify(state));
+  const savedState = () => page.evaluate(
+    (key) => JSON.parse(localStorage.getItem(key)!),
+    STORAGE_KEY,
+  );
+  const archive = () => page.evaluate(
+    (key) => JSON.parse(localStorage.getItem(key)!),
+    PROCESS_BACKUP_KEY,
+  );
+  expect(await savedState()).toEqual(expectedState);
+  expect(await archive()).toEqual([{ seededAt: at, processes, permissions: grants }]);
+
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "User Management", exact: true }),
+  ).toBeVisible();
+  expect(await savedState()).toEqual(expectedState);
+  expect(await archive()).toHaveLength(1);
+});
+
+for (const [step, blockedKey] of [
+  ["archive", PROCESS_BACKUP_KEY],
+  ["active data", STORAGE_KEY],
+]) {
+  test(`a failed ${step} write leaves the original dataset recoverable`, async ({ page }) => {
+    const state = makeSeed();
+    const legacy = JSON.stringify({ ...state, processes: [] });
+    await page.addInitScript(
+      ({ activeKey, blockedKey, legacy }) => {
+        if (!localStorage.getItem(activeKey)) localStorage.setItem(activeKey, legacy);
+        if (sessionStorage.getItem("retry-migration")) return;
+        const setItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+          if (this === localStorage && key === blockedKey)
+            throw new DOMException("Browser storage is full", "QuotaExceededError");
+          setItem.call(this, key, value);
+        };
+      },
+      { activeKey: STORAGE_KEY, blockedKey, legacy },
+    );
+    await page.goto("/dashboard");
+    await expect(page.getByText(/Saved data could not be migrated/)).toBeVisible();
+    const original = await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY);
+    expect(original).toBe(legacy);
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download backup", exact: true }).click();
+    expect(await readFile(await (await download).path(), "utf8")).toBe(legacy);
+
+    await page.evaluate(() => sessionStorage.setItem("retry-migration", "true"));
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { name: "Dashboard", exact: true }),
+    ).toBeVisible();
+    const stored = await page.evaluate(
+      ({ activeKey, archiveKey }) => ({
+        active: JSON.parse(localStorage.getItem(activeKey)!),
+        archive: JSON.parse(localStorage.getItem(archiveKey)!),
+      }),
+      { activeKey: STORAGE_KEY, archiveKey: PROCESS_BACKUP_KEY },
+    );
+    expect(stored.active).toEqual(JSON.parse(JSON.stringify(state)));
+    expect(stored.archive).toEqual([
+      { seededAt: state.seededAt, processes: [], permissions: {} },
+    ]);
+  });
+}
+
 test("saved View grants and revocations immediately update navigation and redirect the current module", async ({
   page,
 }) => {
@@ -277,6 +453,11 @@ test("fallback follows sidebar order and zero View permissions retain a usable s
   await page.keyboard.press("Control+k");
   await expect(page.locator(".search-results button")).toHaveCount(0);
   await page.keyboard.press("Escape");
+  await page.goto("/processes");
+  await expect(
+    page.getByRole("heading", { name: "No modules available", exact: true }),
+  ).toBeVisible();
+  await expect(page).toHaveURL("/processes");
   await page.goto("/cases");
   await expect(
     page.getByRole("heading", { name: "No modules available", exact: true }),
@@ -285,7 +466,7 @@ test("fallback follows sidebar order and zero View permissions retain a usable s
   await expect(
     page.getByRole("heading", { name: "Cases", exact: true }),
   ).toBeVisible();
-  await expect(page.locator(".primary-nav .nav-item")).toHaveCount(11);
+  await expect(page.locator(".primary-nav .nav-item")).toHaveCount(10);
 });
 
 test("editing the current user's role in User Management applies access immediately", async ({

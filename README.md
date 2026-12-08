@@ -18,7 +18,7 @@ npm run build
 npm start
 ```
 
-The first visit creates 360 cases across seven months, 12 employee identities, four departments, five partner offices, 30 endorsements, 25 follow-ups, 20 pending tasks, six workflows, ten historical reports, and five documented processes. Dates are anchored at first initialization and remain stable after refresh.
+The first visit creates 360 cases across seven months, 12 employee identities, four departments, five partner offices, 30 endorsements, 25 follow-ups, 20 pending tasks, six workflows, and ten historical reports. Dates are anchored at first initialization and remain stable after refresh.
 
 ## Demonstrate the application
 
@@ -26,7 +26,16 @@ Start with the Administrator demo identity. Create a case from Cases, then use i
 
 The profile menu switches between all five roles. The profile dialog can switch to any active employee, including individual agents. Cases and endorsements remain scoped to the selected agent or partner office. These checks demonstrate UI behavior; they are not production authorization.
 
-All 11 navigation modules are functional. Cases support table and Kanban views, advanced filters, sorting, columns, pagination, validated creation/editing, bulk updates, a six-tab case panel, notes, files, resolution, and reopening. Other modules use the same case state and activity history.
+The workspace has 10 modules grouped by function. Each role sees the modules it can view.
+
+| Navigation group | Modules |
+| --- | --- |
+| Workspace | Dashboard, Cases, Action Center |
+| Operations | Endorsements, Team Management, Forecasting & Capacity |
+| Automation & Insights | Workflows, Reports & Analytics |
+| Administration | User Management, Settings |
+
+Cases support table and Kanban views, advanced filters, sorting, columns, pagination, validated creation/editing, bulk updates, a six-tab case panel, notes, files, resolution, and reopening. Other modules use the same case state and activity history.
 
 **Reset Demo Data** is available only in Administrator Settings. It requires confirmation and replaces all local edits, reports, attachments, scenarios, and settings. A JSON backup can be downloaded before resetting. Unreadable storage also offers confirmed recovery.
 
@@ -47,6 +56,10 @@ The header's **Your profile** and Settings reuse the same self-profile editor. E
 - Action Center distinguishes derived case/endorsement reminders from stored scheduled actions. Case-count cards select only case reminders. Approaching deadlines use the configured hour threshold; Upcoming covers the complete next seven days. The sidebar badge counts distinct current overdue cases.
 
 The versioned `casetrack.demo.v1` local-storage key contains the shared dataset, identity, preferences, reports, and settings. Browser storage failure is surfaced without discarding in-memory changes. Invalid saved data offers backup and reset recovery. Use a consistent local host/port: `localhost` and `127.0.0.1` have separate browser storage.
+
+On the first successful load of a workspace that contains retired Process Documentation data, CaseTrack archives the process records, improvement and revision history, and former role grants in `casetrack.demo.v1.processes-backup`. It then removes those fields from the active dataset. Old `/processes` bookmarks open the first module the current role can view. If migration fails, use **Download backup** to save the original dataset before retrying.
+
+To export the archive, open the browser's developer tools for the CaseTrack tab. Find the site's **Local Storage** under **Application** or **Storage**, copy the full value of `casetrack.demo.v1.processes-backup`, and save it as `casetrack-processes-backup.json`. The JSON contains an array of snapshots with the original seed date, process records when available, and retired grants by role. Export the archive before clearing site data or switching browsers.
 
 ## Imports, exports, and automation
 

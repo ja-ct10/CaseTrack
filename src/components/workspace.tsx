@@ -5,7 +5,6 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   ArrowRight,
   Bell,
-  BookOpen,
   BriefcaseBusiness,
   CalendarClock,
   ChartNoAxesCombined,
@@ -69,7 +68,6 @@ import {
   useWorkflowNavigation,
 } from "./workflow-builder/workflow-navigation";
 import { ReportsPage } from "./reports-page";
-import { ProcessesPage } from "./processes-page";
 import { SettingsPage, UsersPage } from "./admin-pages";
 const NAV = [
   {
@@ -97,7 +95,6 @@ const NAV = [
     items: [
       { id: "workflows", name: "Workflows", icon: GitBranch },
       { id: "reports", name: "Reports & Analytics", icon: FileBarChart },
-      { id: "processes", name: "Process Documentation", icon: BookOpen },
     ],
   },
   {
@@ -161,6 +158,7 @@ function ReadyWorkspace({ children }: { children: React.ReactNode }) {
   const params = useSearchParams();
   const router = useRouter();
   const page = (pathname.split("/")[1] || "dashboard") as Module;
+  const retiredRoute = /^\/processes\/?$/.test(pathname);
   const workflowRoute =
     page === "workflows" && pathname.split("/").filter(Boolean).length > 1;
   const builderRoute = /^\/workflows\/(?:new|[^/]+\/edit)\/?$/.test(pathname);
@@ -184,8 +182,9 @@ function ReadyWorkspace({ children }: { children: React.ReactNode }) {
     (n) => n.userId === user.id && !n.read,
   ).length;
   useEffect(() => {
-    if (nav && !allowed && fallbackHref) router.replace(fallbackHref);
-  }, [nav, allowed, fallbackHref, router]);
+    if (fallbackHref && (retiredRoute || (nav && !allowed)))
+      router.replace(fallbackHref);
+  }, [nav, allowed, fallbackHref, retiredRoute, router]);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "k") {
@@ -228,7 +227,6 @@ function ReadyWorkspace({ children }: { children: React.ReactNode }) {
     forecasting: <ForecastPage />,
     workflows: <WorkflowsPage />,
     reports: <ReportsPage />,
-    processes: <ProcessesPage />,
     users: <UsersPage />,
     settings: <SettingsPage />,
   };
@@ -444,6 +442,8 @@ function ReadyWorkspace({ children }: { children: React.ReactNode }) {
               title="No modules available"
               text="Your current role has no module View permissions. Contact an administrator or use the profile menu to switch demo roles."
             />
+          ) : retiredRoute ? (
+            <Empty title="Opening your first available module" />
           ) : nav ? (
             allowed ? (
               workflowRoute ? (

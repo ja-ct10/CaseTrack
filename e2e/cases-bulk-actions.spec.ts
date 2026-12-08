@@ -37,6 +37,7 @@ async function savedCases(page: Page, ids: string[]) {
 async function switchRole(page: Page, role: Role) {
   await page.locator(".profile-trigger").click();
   await page.getByRole("menuitem").filter({ hasText: role }).click();
+  await expect(page.getByRole("menu", { includeHidden: true })).toHaveCount(0);
   await expect(page.locator(".profile-trigger")).toContainText(role);
 }
 

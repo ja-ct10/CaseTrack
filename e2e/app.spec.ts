@@ -184,6 +184,10 @@ test("global search opens from the responsive button and both shortcuts", async 
     await close.click();
     await expect(dialog).toBeHidden();
   }
+
+  await search.click();
+  await query.fill("Process Documentation");
+  await expect(dialog.locator(".search-results button")).toHaveCount(0);
 });
 
 async function expectCircularAvatars(avatars: Locator) {
@@ -253,7 +257,6 @@ test("every module navigates without browser errors and fits laptop/mobile", asy
     "forecasting",
     "workflows",
     "reports",
-    "processes",
     "users",
     "settings",
   ]) {

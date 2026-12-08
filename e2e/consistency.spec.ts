@@ -178,7 +178,6 @@ test("all five roles retain module restrictions and can edit only their profile 
     "forecasting",
     "workflows",
     "reports",
-    "processes",
     "users",
     "settings",
   ];
@@ -189,7 +188,7 @@ test("all five roles retain module restrictions and can edit only their profile 
     ),
     "CCR Agent": ["dashboard", "cases", "actions", "endorsements"],
     "Partner Office Staff": ["cases", "endorsements"],
-    Management: ["dashboard", "team", "forecasting", "reports", "processes"],
+    Management: ["dashboard", "team", "forecasting", "reports"],
   };
   await page.goto("/dashboard");
   let index = 0;
@@ -390,7 +389,6 @@ test("all modules fit desktop tablet and mobile in both themes", async ({
         "forecasting",
         "workflows",
         "reports",
-        "processes",
         "users",
         "settings",
       ]) {
@@ -449,25 +447,24 @@ for (const theme of ["light", "dark"] as const) {
       return { hover, active };
     };
 
-    await page.goto("/processes");
+    await page.goto("/actions");
     if (theme === "dark")
       await page.getByRole("button", { name: "Switch to dark mode" }).click();
-    const documentProcess = page.getByRole("button", {
-      name: "Document process",
+    const createAction = page.getByRole("button", {
+      name: "Create action",
       exact: true,
     });
-    const reference = await styleOf(documentProcess);
+    const reference = await styleOf(createAction);
     expect(reference).toMatchObject({
       fill: "rgb(40, 88, 219)",
       color: "rgb(255, 255, 255)",
       icon: "rgb(255, 255, 255)",
     });
-    const fills = await interactionFills(documentProcess);
+    const fills = await interactionFills(createAction);
     expect(fills.hover).not.toBe(reference.fill);
     expect(fills.active).not.toBe(fills.hover);
     for (const [route, name, role] of [
       ["/cases", "Create case", "button"],
-      ["/actions", "Create action", "button"],
       ["/endorsements", "Create endorsement", "button"],
       ["/workflows", "Create workflow", "link"],
       ["/users", "Add user", "button"],

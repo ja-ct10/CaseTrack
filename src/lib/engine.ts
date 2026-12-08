@@ -17,7 +17,6 @@ import type {
   Resolution,
   Workflow,
   Employee,
-  ProcessDoc,
   ReportSchedule,
   Scenario,
   Settings,
@@ -97,7 +96,6 @@ export type Command =
     }
   | { type: "user.save"; record: Employee }
   | { type: "profile.update"; name: string; email: string }
-  | { type: "process.save"; record: ProcessDoc }
   | { type: "schedule.save"; record: ReportSchedule }
   | { type: "scenario.save"; record: Scenario }
   | { type: "settings.save"; record: Settings }
@@ -1298,15 +1296,6 @@ export function applyCommand(
       });
       break;
     }
-    case "process.save":
-      requirePermission(
-        s,
-        "processes",
-        s.processes.some((p) => p.id === command.record.id) ? "Edit" : "Create",
-      );
-      if (!command.record.name.trim()) throw new Error("Name the process.");
-      save(s.processes, command.record);
-      break;
     case "schedule.save":
       requirePermission(s, "reports", "Manage");
       if (

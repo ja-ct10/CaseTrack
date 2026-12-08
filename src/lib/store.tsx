@@ -16,6 +16,7 @@ import { currentUser } from "./selectors";
 import { applyCommand, type Command } from "./engine";
 import { MODULES, PERMISSIONS, ROLES, STATUSES, type AppState } from "./types";
 const STORAGE_KEY = "casetrack.demo.v1";
+const PROCESS_BACKUP_KEY = `${STORAGE_KEY}.processes-backup`;
 const baseSchema = z.object({
   version: z.literal(1),
   seededAt: z.iso.datetime(),
@@ -185,31 +186,6 @@ const requiredShapes = {
     format: z.string(),
     active: z.boolean(),
   }),
-  processes: recordArray({
-    name: z.string(),
-    description: z.string(),
-    departmentId: z.string(),
-    ownerId: z.string(),
-    status: z.string(),
-    reviewedAt: z.iso.datetime(),
-    asIs: z.array(z.string()),
-    toBe: z.array(z.string()),
-    documents: z.string(),
-    manual: z.string(),
-    problems: z.string(),
-    redundant: z.string(),
-    improvements: recordArray({
-      gap: z.string(),
-      solution: z.string(),
-      ownerId: z.string(),
-      priority: z.string(),
-      dueAt: z.iso.datetime(),
-      status: z.string(),
-    }),
-    revisions: z.array(
-      z.object({ at: z.iso.datetime(), by: z.string(), text: z.string() }),
-    ),
-  }),
   policies: recordArray({
     category: z.string(),
     priority: z.string(),
@@ -289,7 +265,6 @@ export function validateStored(value: unknown): value is AppState {
     "notices",
     "reports",
     "schedules",
-    "processes",
     "policies",
     "categories",
     "sources",
@@ -306,6 +281,55 @@ export function validateStored(value: unknown): value is AppState {
     s.actions.every((a) => ids.has(a.caseId))
   );
 }
+type ProcessBackup = {
+  seededAt: unknown;
+  processes: unknown;
+  permissions: Partial<Record<(typeof ROLES)[number], unknown>>;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function extractLegacyProcesses(value: unknown): {
+  data: unknown;
+  backup?: ProcessBackup;
+} {
+  if (!isRecord(value) || !isRecord(value.permissions)) return { data: value };
+
+  const permissions = { ...value.permissions };
+  const retiredGrants: ProcessBackup["permissions"] = {};
+  for (const role of ROLES) {
+    const grants = permissions[role];
+    if (!isRecord(grants) || !Object.hasOwn(grants, "processes")) continue;
+    const { processes, ...remainingGrants } = grants;
+    retiredGrants[role] = processes;
+    permissions[role] = remainingGrants;
+  }
+
+  if (!Object.hasOwn(value, "processes") && !Object.keys(retiredGrants).length)
+    return { data: value };
+
+  const { processes, ...state } = value;
+  return {
+    data: { ...state, permissions },
+    backup: { seededAt: value.seededAt, processes, permissions: retiredGrants },
+  };
+}
+
+function persistProcessMigration(data: AppState, backup: ProcessBackup) {
+  const archive: unknown = JSON.parse(
+    localStorage.getItem(PROCESS_BACKUP_KEY) ?? "[]",
+  );
+  if (!Array.isArray(archive)) throw new Error("Invalid process backup archive.");
+
+  const snapshot = JSON.stringify(backup);
+  if (!archive.some((entry: unknown) => JSON.stringify(entry) === snapshot)) {
+    localStorage.setItem(PROCESS_BACKUP_KEY, JSON.stringify([...archive, backup]));
+  }
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+}
+
 interface Context {
   state: AppState | null;
   now: number;
@@ -350,19 +374,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (raw) {
-          const parsed: unknown = JSON.parse(raw);
-          if (!validateStored(parsed)) {
+          const { data, backup } = extractLegacyProcesses(JSON.parse(raw));
+          if (!validateStored(data)) {
             setStorageError(
               "Saved demo data could not be read. Download a backup or reset the demo to recover.",
             );
             return;
           }
-          normalizeReportSchedules(parsed);
-          ref.current = parsed;
-          setState(parsed);
+          if (backup) {
+            try {
+              persistProcessMigration(data, backup);
+            } catch {
+              setStorageError(
+                "Saved data could not be migrated. Download the original backup before retrying.",
+              );
+              return;
+            }
+          }
+          normalizeReportSchedules(data);
+          ref.current = data;
+          setState(data);
           document.documentElement.classList.toggle(
             "dark",
-            parsed.theme === "dark",
+            data.theme === "dark",
           );
         } else replace(makeSeed());
       } catch {

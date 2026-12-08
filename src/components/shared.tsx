@@ -147,7 +147,6 @@ export function Badge({
       "Completed",
       "Success",
       "Available",
-      "Improved",
       "Ready",
       "Within SLA",
     ].includes(text)
@@ -161,7 +160,6 @@ export function Badge({
               "Pending",
               "Awaiting Response",
               "Busy",
-              "Under Review",
               "Acknowledged",
             ].includes(text)
           ? "amber"

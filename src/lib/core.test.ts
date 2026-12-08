@@ -50,7 +50,6 @@ describe("connected demo data", () => {
     ).toHaveLength(20);
     expect(s.workflows).toHaveLength(6);
     expect(s.reports).toHaveLength(10);
-    expect(s.processes).toHaveLength(5);
     expect(new Set(s.cases.map((c) => c.id)).size).toBe(360);
     expect(
       Math.min(...s.cases.map((c) => Date.parse(c.receivedAt))),
