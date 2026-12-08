@@ -1,5 +1,6 @@
 import type {
   AppState,
+  CaseEvent,
   CaseRecord,
   Employee,
   Filters,
@@ -205,6 +206,67 @@ export function snapshotAt(s: AppState, c: CaseRecord, cutoff: string) {
     resolvedAt: history.filter((e) => e.kind === "resolved").at(-1)?.at,
     closedAt: history.filter((e) => e.kind === "closed").at(-1)?.at,
   };
+}
+export const isCaseStatusEvent = (kind: string) =>
+  ["status", "resolved", "closed", "reopened"].includes(kind);
+
+export function sortKanbanCases(
+  { cases, events }: Pick<AppState, "cases" | "events">,
+  rows: readonly CaseRecord[],
+  cutoff?: string,
+) {
+  const ids = new Set(rows.map((record) => record.id));
+  const history: { event: CaseEvent; index: number }[] = [];
+  events.forEach((event, index) => {
+    if (ids.has(event.caseId) && (!cutoff || event.at <= cutoff)) {
+      history.push({ event, index });
+    }
+  });
+  // Live history follows committed changes. Reporting snapshots follow event time.
+  if (cutoff) history.sort((a, b) => a.event.at.localeCompare(b.event.at));
+
+  const latest = new Map<
+    string,
+    { status: Status; entry?: { time: number; index: number } }
+  >();
+  for (const { event, index } of history) {
+    const previous = latest.get(event.caseId);
+    const previousStatus = event.previousStatus ?? previous?.status;
+    const { status } = event.snapshot;
+    const changed =
+      previousStatus !== status &&
+      (isCaseStatusEvent(event.kind) ||
+        (event.kind === "assigned" && previousStatus === "New"));
+    const entry = changed
+      ? {
+          time: Date.parse(cutoff ? event.at : (event.appliedAt ?? event.at)),
+          index,
+        }
+      : previous?.status === status
+        ? previous.entry
+        : undefined;
+    latest.set(event.caseId, { status, entry });
+  }
+
+  const caseOrder = new Map(cases.map((record, index) => [record.id, index]));
+  return rows
+    .map((record) => {
+      const last = latest.get(record.id);
+      const entry = last?.status === record.status ? last.entry : undefined;
+      return {
+        record,
+        time: entry?.time ?? Date.parse(record.receivedAt),
+        eventIndex: entry?.index ?? -1,
+        caseIndex: caseOrder.get(record.id) ?? cases.length,
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.time - a.time ||
+        b.eventIndex - a.eventIndex ||
+        a.caseIndex - b.caseIndex,
+    )
+    .map(({ record }) => record);
 }
 export function filterCases(
   s: AppState,

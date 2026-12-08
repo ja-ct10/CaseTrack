@@ -14,7 +14,7 @@ import { makeSeed } from "./seed";
 import { normalizeReportSchedules } from "./scheduling";
 import { currentUser } from "./selectors";
 import { applyCommand, type Command } from "./engine";
-import { MODULES, PERMISSIONS, ROLES, type AppState } from "./types";
+import { MODULES, PERMISSIONS, ROLES, STATUSES, type AppState } from "./types";
 const STORAGE_KEY = "casetrack.demo.v1";
 const baseSchema = z.object({
   version: z.literal(1),
@@ -72,9 +72,11 @@ const requiredShapes = {
   events: recordArray({
     caseId: z.string(),
     at: z.iso.datetime(),
+    appliedAt: z.iso.datetime().optional(),
     actorId: z.string(),
     kind: z.string(),
     text: z.string(),
+    previousStatus: z.enum(STATUSES).optional(),
     snapshot: z.object({
       status: z.string(),
       agentId: z.string(),

@@ -139,9 +139,11 @@ export interface CaseEvent {
   id: string;
   caseId: string;
   at: string;
+  appliedAt?: string;
   actorId: string;
   kind: string;
   text: string;
+  previousStatus?: Status;
   snapshot: Pick<
     CaseRecord,
     "status" | "agentId" | "departmentId" | "priority"

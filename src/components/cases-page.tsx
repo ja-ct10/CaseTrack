@@ -27,6 +27,7 @@ import {
   employeeName,
   selectCaseBucket,
   isActive,
+  sortKanbanCases,
 } from "@/lib/selectors";
 import {
   dateLabel,
@@ -178,10 +179,20 @@ function CaseBulkActions({
   );
 }
 
-function CaseKanban({ cases }: { cases: CaseRecord[] }) {
+function CaseKanban({
+  cases,
+  cutoff,
+}: {
+  cases: CaseRecord[];
+  cutoff?: string;
+}) {
   const { state: s, commit, openCase } = useData();
   const [dragging, setDragging] = useState("");
   const canEdit = can(s, "cases", "Edit");
+  const orderedCases = useMemo(
+    () => sortKanbanCases(s, cases, cutoff),
+    [s, cases, cutoff],
+  );
   const dragged = cases.some((record) => record.id === dragging)
     ? s.cases.find((record) => record.id === dragging)
     : undefined;
@@ -200,7 +211,7 @@ function CaseKanban({ cases }: { cases: CaseRecord[] }) {
   return (
     <div className="kanban">
       {STATUSES.map((st, index) => {
-        const rows = cases.filter((c) => c.status === st);
+        const rows = orderedCases.filter((c) => c.status === st);
         const valid =
           canEdit && dragged && TRANSITIONS[dragged.status].includes(st);
         return (
@@ -730,7 +741,10 @@ export function CasesPage() {
                 {view === "Table" ? (
                   tableBody
                 ) : (
-                  <CaseKanban cases={matchedRows} />
+                  <CaseKanban
+                    cases={matchedRows}
+                    cutoff={snapshot ? cutoff : undefined}
+                  />
                 )}
               </Panel>
             </div>

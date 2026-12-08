@@ -138,8 +138,14 @@ export function CaseForm({
   const submit = form.handleSubmit((v) => {
     const input = {
       ...v,
-      receivedAt: fromInput(v.receivedAt),
-      dueAt: fromInput(v.dueAt),
+      receivedAt:
+        record && v.receivedAt === datetimeInput(record.receivedAt)
+          ? record.receivedAt
+          : fromInput(v.receivedAt),
+      dueAt:
+        record && v.dueAt === datetimeInput(record.dueAt)
+          ? record.dueAt
+          : fromInput(v.dueAt),
     };
     const result = record
       ? commit({ type: "case.edit", id: record.id, patch: input })

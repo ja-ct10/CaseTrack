@@ -42,6 +42,7 @@ import {
   can,
   currentUser,
   isActive,
+  isCaseStatusEvent,
   reportData,
   suggestedAgent,
   visibleCases,
@@ -128,6 +129,7 @@ function event(
   kind: string,
   text: string,
   at: string,
+  previousStatus?: Status,
 ) {
   s.events.push({
     id: uid("event"),
@@ -136,6 +138,7 @@ function event(
     actorId: s.currentUserId,
     kind,
     text,
+    previousStatus,
     snapshot: {
       status: c.status,
       agentId: c.agentId,
@@ -226,6 +229,7 @@ function assign(
   );
   if (!u)
     throw new Error("Select an active agent in the responsible department.");
+  const previousStatus = c.status;
   c.agentId = agentId;
   c.departmentId = departmentId;
   if (c.status === "New") c.status = "Assigned";
@@ -235,7 +239,7 @@ function assign(
       a.agentId = agentId;
       a.departmentId = departmentId;
     });
-  event(s, c, "assigned", "Assigned to " + u.name, at);
+  event(s, c, "assigned", "Assigned to " + u.name, at, previousStatus);
   notice(s, "Case assigned", c.subject, at, c.id, u.id, "Assignments");
 }
 function transition(
@@ -646,7 +650,7 @@ function runEvent(
       ? "Case assigned"
       : kind === "priority"
         ? "Case priority changed"
-        : ["status", "resolved", "closed", "reopened"].includes(kind)
+        : isCaseStatusEvent(kind)
           ? "Case status changed"
           : "";
   const queue = [
@@ -1034,6 +1038,7 @@ export function applyCommand(
       if (!exists) {
         if (c.status === "New")
           throw new Error("Assign and investigate the case first.");
+        const previousStatus = c.status;
         c.status = "Endorsed";
         event(
           s,
@@ -1042,6 +1047,7 @@ export function applyCommand(
           "Case endorsed to " +
             s.offices.find((o) => o.id === record.officeId)?.name,
           at,
+          previousStatus,
         );
       } else
         event(
@@ -1415,6 +1421,18 @@ export function applyCommand(
   }
   if (trigger)
     runEvent(s, trigger, caseId, at, original.events.length, endorsementId);
+  if (command.type === "workflow.due" || command.type === "workflow.run") {
+    // A simulation's event time belongs to its scenario. The live board uses commit time.
+    for (const event of s.events.slice(original.events.length)) {
+      if (
+        event.at !== at &&
+        event.previousStatus !== event.snapshot.status &&
+        (isCaseStatusEvent(event.kind) || event.kind === "assigned")
+      ) {
+        event.appliedAt = at;
+      }
+    }
+  }
   if (!["theme", "notice.read", "user.switch"].includes(command.type))
     s.audit.unshift({
       id: uid("audit"),
