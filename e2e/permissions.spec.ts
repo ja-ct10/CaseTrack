@@ -57,6 +57,16 @@ async function matrix(page: Page) {
     .selectOption("CCR Supervisor");
 }
 
+async function savePermissions(page: Page) {
+  await page
+    .getByRole("button", { name: "Save permissions", exact: true })
+    .click();
+  await page
+    .getByRole("alertdialog", { name: "Update role permissions?" })
+    .getByRole("button", { name: "Update permissions", exact: true })
+    .click();
+}
+
 async function grantSupervisorAdministration(page: Page) {
   await page.goto("/users");
   await matrix(page);
@@ -64,9 +74,7 @@ async function grantSupervisorAdministration(page: Page) {
     await page
       .getByLabel("CCR Supervisor users " + permission, { exact: true })
       .check();
-  await page
-    .getByRole("button", { name: "Save permissions", exact: true })
-    .click();
+  await savePermissions(page);
   await switchRole(page, "CCR Supervisor");
   await matrix(page);
 }
@@ -376,9 +384,7 @@ test("saved View grants and revocations immediately update navigation and redire
   await grantSupervisorAdministration(page);
   const cases = page.getByLabel("CCR Supervisor cases View", { exact: true });
   await cases.uncheck();
-  await page
-    .getByRole("button", { name: "Save permissions", exact: true })
-    .click();
+  await savePermissions(page);
   await expect(page.locator('.primary-nav a[href="/cases"]')).toHaveCount(0);
   await expect(page).toHaveURL("/users");
   await expect(
@@ -389,14 +395,10 @@ test("saved View grants and revocations immediately update navigation and redire
   await expect(page.locator(".search-results button")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await cases.check();
-  await page
-    .getByRole("button", { name: "Save permissions", exact: true })
-    .click();
+  await savePermissions(page);
   await expect(page.locator('.primary-nav a[href="/cases"]')).toBeVisible();
   await page.getByLabel("CCR Supervisor users View", { exact: true }).uncheck();
-  await page
-    .getByRole("button", { name: "Save permissions", exact: true })
-    .click();
+  await savePermissions(page);
   await expect(page).toHaveURL("/dashboard");
   await expect(
     page.getByRole("heading", { name: "User Management", exact: true }),
@@ -419,9 +421,7 @@ test("fallback follows sidebar order and zero View permissions retain a usable s
       .getByLabel("CCR Supervisor " + id + " View", { exact: true })
       .setChecked(["actions", "users"].includes(id));
   await page.getByLabel("CCR Supervisor users Manage", { exact: true }).check();
-  await page
-    .getByRole("button", { name: "Save permissions", exact: true })
-    .click();
+  await savePermissions(page);
   await switchRole(page, "CCR Supervisor");
   await expect(page).toHaveURL("/users");
   await expect(page.locator("a.brand")).toHaveAttribute(
@@ -435,14 +435,10 @@ test("fallback follows sidebar order and zero View permissions retain a usable s
   await page
     .getByLabel("CCR Supervisor actions View", { exact: true })
     .uncheck();
-  await page
-    .getByRole("button", { name: "Save permissions", exact: true })
-    .click();
+  await savePermissions(page);
   await expect(page.locator("a.brand")).toHaveAttribute("href", "/users");
   await page.getByLabel("CCR Supervisor users View", { exact: true }).uncheck();
-  await page
-    .getByRole("button", { name: "Save permissions", exact: true })
-    .click();
+  await savePermissions(page);
   await expect(
     page.getByRole("heading", { name: "No modules available", exact: true }),
   ).toBeVisible();
@@ -490,6 +486,10 @@ test("editing the current user's role in User Management applies access immediat
     .getByRole("combobox", { name: /^Role/ })
     .selectOption("CCR Agent");
   await dialog.getByRole("button", { name: "Save user", exact: true }).click();
+  await page
+    .getByRole("alertdialog", { name: "Update user access?" })
+    .getByRole("button", { name: "Update user access", exact: true })
+    .click();
   await expect(page).toHaveURL("/dashboard");
   await expect(page.locator(".profile-trigger")).toContainText("CCR Agent");
   await expect(page.locator(".primary-nav .nav-item > span")).toHaveText(

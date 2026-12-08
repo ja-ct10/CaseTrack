@@ -390,17 +390,22 @@ test("flags an incompatible saved condition and persists an explicit correction"
   await page.goto("/workflows");
   const row = page.getByRole("row", { name: /workload-based assignment/i });
   await expect(row.getByText(/condition needs correction/i)).toBeVisible();
+  const activate = page.getByRole("alertdialog", {
+    name: "Activate workflow?",
+  });
   await row.getByRole("button", { name: "Activate", exact: true }).click();
-  await expect(
-    page.getByText("Choose a compatible operator for this condition.", {
-      exact: true,
-    }),
-  ).toBeVisible();
+  await activate
+    .getByRole("button", { name: "Activate workflow", exact: true })
+    .click();
+  await expect(activate.getByRole("alert")).toHaveText(
+    "Choose a compatible operator for this condition.",
+  );
   expect(await getStored()).toMatchObject({
     active: false,
     operator: "greater than",
     value: "Any",
   });
+  await activate.getByRole("button", { name: "Cancel", exact: true }).click();
 
   await row
     .getByRole("link", { name: "Edit Workload-based assignment" })
@@ -437,6 +442,9 @@ test("flags an incompatible saved condition and persists an explicit correction"
     value: "Any",
   });
   await row.getByRole("button", { name: "Activate", exact: true }).click();
+  await activate
+    .getByRole("button", { name: "Activate workflow", exact: true })
+    .click();
   await expect(
     row.getByRole("button", { name: "Pause", exact: true }),
   ).toBeVisible();
@@ -528,31 +536,39 @@ test("leaving a dirty builder prompts and allows cancellation", async ({
   await page.goto("/workflows");
   await page.getByRole("link", { name: "Create workflow" }).click();
   await page.getByLabel("Workflow name").fill("Unsaved name");
-  page.once("dialog", async (dialog) => {
-    expect(dialog.message()).toMatch(/unsaved workflow/);
-    await dialog.dismiss();
+  const discard = page.getByRole("alertdialog", {
+    name: "Discard unsaved changes?",
+  });
+  const keepEditing = discard.getByRole("button", { name: "Keep editing" });
+  const discardChanges = discard.getByRole("button", {
+    name: "Discard changes",
   });
   await page
     .getByRole("navigation", { name: "Main navigation" })
     .getByRole("link", { name: "Dashboard" })
     .click();
+  await expect(discard).toContainText("the workflow");
+  await expect(keepEditing).toBeFocused();
+  await keepEditing.click();
   await expect(page).toHaveURL("/workflows/new");
   await expect(page.getByLabel("Workflow name")).toHaveValue("Unsaved name");
 
-  const canceled = page.waitForEvent("dialog").then(async (dialog) => {
-    expect(dialog.message()).toMatch(/unsaved workflow/);
-    await dialog.dismiss();
-  });
   await page.evaluate(() => history.back());
-  await canceled;
+  await expect(discard).toBeVisible();
+  await keepEditing.click();
   await expect(page).toHaveURL("/workflows/new");
   await expect(page.getByLabel("Workflow name")).toHaveValue("Unsaved name");
 
-  page.once("dialog", async (dialog) => {
-    await dialog.accept();
-  });
   await page.getByRole("button", { name: "Back to Workflows" }).click();
+  await expect(discard).toBeVisible();
+  await keepEditing.click();
+  await expect(page.getByLabel("Workflow name")).toHaveValue("Unsaved name");
+  await page.evaluate(() => history.back());
+  await discardChanges.click();
   await expect(page).toHaveURL("/workflows");
+  await page.evaluate(() => history.forward());
+  await expect(page).toHaveURL("/workflows/new");
+  await expect(page.getByLabel("Workflow name")).toHaveValue("");
 });
 
 test("builder respects separate permissions, missing records and identity switches", async ({

@@ -22,7 +22,6 @@ import { validateCondition } from "@/lib/workflow-definition";
 import {
   Badge,
   Btn,
-  Confirm,
   DataTable,
   Field,
   Header,
@@ -31,14 +30,16 @@ import {
   Panel,
   Select,
   Tabs,
+  useConfirmation,
   type Col,
 } from "./shared";
+import { workflowStateConfirmation } from "./confirmation-actions";
 export function WorkflowsPage() {
   const { state: s, commit, openCase } = useData();
+  const { requestConfirmation } = useConfirmation();
   const params = useSearchParams();
   const router = useRouter();
   const [selectedTab, setTab] = useState(params.get("tab") || "Workflows");
-  const [deleting, setDeleting] = useState("");
   const [testing, setTesting] = useState("");
   const [testCase, setTestCase] = useState(
     () => s.cases.find((c) => c.status === "New")?.id || s.cases[0]?.id || "",
@@ -147,11 +148,15 @@ export function WorkflowsPage() {
             <Btn
               variant="ghost"
               onClick={() =>
-                commit({
-                  type: "workflow.save",
-                  intent: w.active ? "pause" : "edit",
-                  record: { ...w, active: !w.active },
-                })
+                requestConfirmation(
+                  workflowStateConfirmation(w.name, !w.active, () =>
+                    commit({
+                      type: "workflow.save",
+                      intent: w.active ? "pause" : "edit",
+                      record: { ...w, active: !w.active },
+                    }),
+                  ),
+                )
               }
             >
               {w.active ? "Pause" : "Activate"}
@@ -160,7 +165,20 @@ export function WorkflowsPage() {
           {deletable && (
             <Btn
               variant="ghost"
-              onClick={() => setDeleting(w.id)}
+              onClick={() =>
+                requestConfirmation({
+                  title: "Delete workflow?",
+                  description: `“${w.name}” will be permanently deleted. Its existing execution history will be retained.`,
+                  confirmLabel: "Delete workflow",
+                  variant: "destructive",
+                  icon: Trash2,
+                  onConfirm: () =>
+                    commit(
+                      { type: "workflow.delete", id: w.id },
+                      { requirePersistence: true },
+                    ),
+                })
+              }
               aria-label={"Delete " + w.name}
             >
               <Trash2 size={14} />
@@ -284,15 +302,23 @@ export function WorkflowsPage() {
                   onChange={(e) => setSimulation(e.target.value)}
                 />
                 <Btn
-                  onClick={() => {
-                    if (
-                      commit({
-                        type: "workflow.due",
-                        at: fromInput(simulation),
-                      }).ok
-                    )
-                      setTab("Execution Logs");
-                  }}
+                  onClick={() =>
+                    requestConfirmation({
+                      title: "Run due workflows?",
+                      description: `This simulates due workflows and report schedules as of ${dateTime(fromInput(simulation))} Manila time. It can change demo records, generate reports, and add execution logs.`,
+                      confirmLabel: "Run due workflows",
+                      variant: "warning",
+                      onConfirm: () => {
+                        const result = commit(
+                          { type: "workflow.due", at: fromInput(simulation) },
+                          { requirePersistence: true },
+                        );
+                        if (result.ok) setTab("Execution Logs");
+                        return result;
+                      },
+                    })
+                  }
+                  disabled={!simulation}
                 >
                   <Play size={14} />
                   Run due workflows
@@ -345,20 +371,12 @@ export function WorkflowsPage() {
           />
         </Panel>
       )}
-      <Confirm
-        open={deletable && !!deleting}
-        onClose={() => setDeleting("")}
-        title="Delete workflow?"
-        text="Execution history is retained. This removes the workflow definition."
-        danger
-        onConfirm={() => commit({ type: "workflow.delete", id: deleting })}
-      />
       {editable && testing && (
         <Modal
           open
           onClose={() => setTesting("")}
           title="Run a workflow test"
-          description="This test changes real fictional records in the shared demo dataset."
+          description="Choose a demo case to test the workflow and compare the results."
           wide
         >
           <Field label="Sample case">
@@ -415,23 +433,32 @@ export function WorkflowsPage() {
             <Btn onClick={() => setTesting("")}>Close</Btn>
             <Btn
               variant="primary"
-              onClick={() => {
-                setTestBefore(
-                  JSON.stringify(
-                    {
+              disabled={!testCase}
+              onClick={() =>
+                requestConfirmation({
+                  title: "Run workflow test?",
+                  description: `Testing “${s.workflows.find((w) => w.id === testing)?.name}” can change ${testCase} and add records to the shared demo dataset.`,
+                  confirmLabel: "Run test",
+                  variant: "warning",
+                  onConfirm: () => {
+                    const before = {
                       case: s.cases.find((c) => c.id === testCase),
                       actions: s.actions.filter((a) => a.caseId === testCase)
                         .length,
-                    },
-                    null,
-                    2,
-                  ),
-                );
-                commit({ type: "workflow.run", id: testing, caseId: testCase });
-              }}
+                    };
+                    const result = commit(
+                      { type: "workflow.run", id: testing, caseId: testCase },
+                      { requirePersistence: true },
+                    );
+                    if (result.ok)
+                      setTestBefore(JSON.stringify(before, null, 2));
+                    return result;
+                  },
+                })
+              }
             >
               <Play size={14} />
-              Run Test
+              Run test
             </Btn>
           </div>
         </Modal>

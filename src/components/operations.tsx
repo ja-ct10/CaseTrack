@@ -42,11 +42,13 @@ import {
   Panel,
   Select,
   Tabs,
+  useConfirmation,
   type Col,
 } from "./shared";
 type ActionRow = ActionQueueRow;
 export function ActionsPage() {
   const { state: s, now, commit, openCase } = useData();
+  const { requestConfirmation } = useConfirmation();
   const params = useSearchParams();
   const [tab, setTab] = useState(params.get("tab") || "All Actions");
   const [editing, setEditing] = useState<ActionItem | boolean>(false);
@@ -202,13 +204,31 @@ export function ActionsPage() {
           {!a.record && can(s, "actions", "Create") && a.dueAt < iso(now) && (
             <Btn
               variant="ghost"
-              onClick={() =>
-                commit({
-                  type: "action.escalate",
-                  source: a.source as "case" | "endorsement",
-                  sourceId: a.sourceId,
-                })
-              }
+              onClick={() => {
+                const source =
+                  a.source === "endorsement" ? "endorsement" : "case";
+                requestConfirmation({
+                  title:
+                    source === "endorsement"
+                      ? "Escalate endorsement?"
+                      : "Escalate case?",
+                  description: `This creates a high-priority escalation action for ${source} ${a.sourceId} and records it on case ${a.caseId}.`,
+                  confirmLabel:
+                    source === "endorsement"
+                      ? "Escalate endorsement"
+                      : "Escalate case",
+                  variant: "warning",
+                  onConfirm: () =>
+                    commit(
+                      {
+                        type: "action.escalate",
+                        source,
+                        sourceId: a.sourceId,
+                      },
+                      { requirePersistence: true },
+                    ),
+                });
+              }}
               disabled={s.actions.some(
                 (item) =>
                   item.sourceKey === a.sourceKey &&

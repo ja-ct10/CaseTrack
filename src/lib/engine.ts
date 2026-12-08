@@ -1113,6 +1113,8 @@ export function applyCommand(
     }
     case "workflow.delete":
       requirePermission(s, "workflows", "Delete");
+      if (!s.workflows.some((w) => w.id === command.id))
+        throw new Error("Workflow not found.");
       s.workflows = s.workflows.filter((w) => w.id !== command.id);
       break;
     case "workflow.run": {

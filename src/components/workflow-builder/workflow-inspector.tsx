@@ -1,7 +1,9 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ArrowDown, ArrowUp, Copy, ExternalLink, Trash2 } from "lucide-react";
 import { Btn } from "../shared";
+import { useDraftNavigation } from "./workflow-navigation";
 import { moduleLink } from "@/lib/navigation";
 import { WEEKDAYS } from "@/lib/scheduling";
 import { can } from "@/lib/selectors";
@@ -140,7 +142,6 @@ export function WorkflowInspector({
   onDuplicate,
   onMove,
   onBlur,
-  confirmLeave,
 }: {
   state: AppState;
   draft: WorkflowDraft;
@@ -155,8 +156,9 @@ export function WorkflowInspector({
   onDuplicate: () => void;
   onMove: (direction: number) => void;
   onBlur: () => void;
-  confirmLeave: () => boolean;
 }) {
+  const router = useRouter();
+  const { followLink } = useDraftNavigation();
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!focusField) return;
@@ -479,9 +481,20 @@ export function WorkflowInspector({
                     },
                   )}
                   className="text-link workflow-report-link"
-                  onNavigate={(event) => {
-                    if (!confirmLeave()) event.preventDefault();
-                  }}
+                  onNavigate={(event) =>
+                    followLink(event, () => {
+                      router.push(
+                        moduleLink(
+                          "reports",
+                          {},
+                          {
+                            tab: "Report Schedules",
+                            schedule: action.reportScheduleId || "",
+                          },
+                        ),
+                      );
+                    })
+                  }
                 >
                   Configure in Reports{" "}
                   <ExternalLink size={13} aria-hidden="true" />

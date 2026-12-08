@@ -330,14 +330,19 @@ function persistProcessMigration(data: AppState, backup: ProcessBackup) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
 }
 
+export type ActionResult =
+  { ok: true; id?: string } | { ok: false; error: string };
+
+type CommitOptions = { quiet?: boolean; requirePersistence?: boolean };
+
 interface Context {
   state: AppState | null;
   now: number;
-  commit: (command: Command, quiet?: boolean) => { ok: boolean; id?: string };
+  commit: (command: Command, options?: CommitOptions) => ActionResult;
   selectedCase: string | null;
   openCase: (id: string | null) => void;
   refresh: () => void;
-  reset: () => void;
+  reset: () => ActionResult;
   storageError: string;
   recover: () => void;
 }
@@ -348,17 +353,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [now, setNow] = useState(0);
   const [selectedCase, openCase] = useState<string | null>(null);
   const [storageError, setStorageError] = useState("");
-  const replace = useCallback((next: AppState, requirePersistence = false) => {
+  const replace = useCallback((next: AppState, persistenceError?: string) => {
     normalizeReportSchedules(next);
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
       setStorageError("");
     } catch {
-      if (requirePersistence) {
-        throw new Error(
-          "Browser storage is full or unavailable. The workflow could not be saved.",
-        );
-      }
+      if (persistenceError) throw new Error(persistenceError);
       setStorageError(
         "Browser storage is full or unavailable. Your changes are available in this session; export them before closing.",
       );
@@ -413,11 +414,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, [replace]);
   const commit = useCallback(
-    (command: Command, quiet = false) => {
-      if (!ref.current) return { ok: false };
+    (
+      command: Command,
+      { quiet = false, requirePersistence = false }: CommitOptions = {},
+    ): ActionResult => {
       try {
+        if (!ref.current)
+          throw new Error(
+            "Demo data is unavailable. Try again after it loads.",
+          );
         const result = applyCommand(ref.current, command);
-        replace(result.state, command.type === "workflow.save");
+        replace(
+          result.state,
+          command.type === "workflow.save"
+            ? "Browser storage is full or unavailable. The workflow could not be saved."
+            : requirePersistence
+              ? "Browser storage is full or unavailable. The changes could not be saved."
+              : undefined,
+        );
         setNow(Date.now());
         if (
           !quiet &&
@@ -430,23 +444,32 @@ export function AppProvider({ children }: { children: ReactNode }) {
           );
         return { ok: true, id: result.id };
       } catch (error) {
-        toast.error(
-          error instanceof Error ? error.message : "Unable to save changes",
-        );
-        return { ok: false };
+        const message =
+          error instanceof Error ? error.message : "Unable to save changes.";
+        toast.error(message);
+        return { ok: false, error: message };
       }
     },
     [replace],
   );
-  const reset = () => {
-    if (ref.current && currentUser(ref.current).role !== "Administrator") {
-      toast.error("Only an administrator can reset demo data.");
-      return;
+  const reset = (): ActionResult => {
+    try {
+      if (ref.current && currentUser(ref.current).role !== "Administrator")
+        throw new Error("Only an administrator can reset demo data.");
+      replace(
+        makeSeed(),
+        "Browser storage is unavailable. The demo data could not be reset.",
+      );
+      openCase(null);
+      setNow(Date.now());
+      toast.success("Demo data reset");
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Unable to reset demo data.";
+      toast.error(message);
+      return { ok: false, error: message };
     }
-    replace(makeSeed());
-    openCase(null);
-    setNow(Date.now());
-    toast.success("Demo data reset");
   };
   const recover = () => {
     const raw = localStorage.getItem(STORAGE_KEY) || "{}";

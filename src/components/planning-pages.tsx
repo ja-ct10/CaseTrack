@@ -58,13 +58,21 @@ import {
   Progress,
   Select,
   Tabs,
+  useConfirmation,
   type Col,
 } from "./shared";
 import { EmployeeAvailability } from "./employee-availability";
 import { readFilters } from "@/lib/navigation";
 import { Chart } from "./dashboard";
+import { caseAssignmentConfirmation } from "./confirmation-actions";
+import {
+  useDraftNavigation,
+  useUnsavedDraft,
+} from "./workflow-builder/workflow-navigation";
 export function TeamPage() {
   const { state: s, now, commit, openCase } = useData();
+  const { requestConfirmation } = useConfirmation();
+  const { leave } = useDraftNavigation();
   const params = useSearchParams();
   const [selected, setSelected] = useState(params.get("employee") || "");
   const [tab, setTab] = useState(params.get("tab") || "Assigned Cases");
@@ -368,7 +376,7 @@ export function TeamPage() {
       {selectedEmployee && detail && (
         <Modal
           open
-          onClose={() => setSelected("")}
+          onClose={() => leave(() => setSelected(""), "availability")}
           title={selectedEmployee.name}
           description={departmentName(s, selectedEmployee.departmentId)}
           wide
@@ -386,7 +394,9 @@ export function TeamPage() {
           <Tabs
             items={["Assigned Cases", "Performance History", "Availability"]}
             value={tab}
-            onChange={setTab}
+            onChange={(next) => {
+              if (next !== tab) leave(() => setTab(next), "availability");
+            }}
           />
           {tab === "Assigned Cases" ? (
             <DataTable
@@ -551,21 +561,32 @@ export function TeamPage() {
             <Btn onClick={() => setReassign(false)}>Cancel</Btn>
             <Btn
               variant="primary"
-              disabled={!caseId || !destination}
+              disabled={!chosen || !target}
               onClick={() => {
-                if (
-                  target &&
-                  commit({
-                    type: "case.assign",
-                    id: caseId,
-                    agentId: destination,
-                    departmentId: target.departmentId,
-                  }).ok
-                )
-                  setReassign(false);
+                if (!chosen || !target) return;
+                requestConfirmation(
+                  caseAssignmentConfirmation(
+                    chosen.id,
+                    target.name,
+                    departmentName(s, target.departmentId),
+                    () => {
+                      const result = commit(
+                        {
+                          type: "case.assign",
+                          id: chosen.id,
+                          agentId: target.id,
+                          departmentId: target.departmentId,
+                        },
+                        { requirePersistence: true },
+                      );
+                      if (result.ok) setReassign(false);
+                      return result;
+                    },
+                  ),
+                );
               }}
             >
-              Confirm reassignment
+              Review assignment
             </Btn>
           </div>
         </Modal>
@@ -584,6 +605,10 @@ export function ForecastPage() {
     ...staffingInputs(s, now),
   });
   const [scenarioName, setScenarioName] = useState("");
+  const scenarioDraft = useUnsavedDraft(
+    !!scenarioName.trim(),
+    "the staffing scenario",
+  );
   const [historyDays, setHistoryDays] = useState(90);
   const fc = useMemo(
     () => forecast(s, days, window, dept, category, now, historyDays),
@@ -1044,8 +1069,10 @@ export function ForecastPage() {
                             inputs: { ...inputs },
                           },
                         }).ok
-                      )
+                      ) {
+                        scenarioDraft.clearDraft();
                         setScenarioName("");
+                      }
                     }}
                   >
                     <Save size={14} />

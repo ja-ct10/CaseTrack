@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Profile } from "./profile";
 import {
   Download,
@@ -31,7 +32,7 @@ import {
   Avatar,
   Badge,
   Btn,
-  Confirm,
+  demoResetConfirmation,
   DataTable,
   Field,
   Header,
@@ -40,14 +41,35 @@ import {
   Panel,
   Select,
   Tabs,
+  useConfirmation,
 } from "./shared";
+import {
+  useDraftNavigation,
+  useUnsavedDraft,
+} from "./workflow-builder/workflow-navigation";
 export function UsersPage() {
   const { state: s, commit } = useData();
+  const { requestConfirmation } = useConfirmation();
   const [tab, setTab] = useState("Users");
   const [editing, setEditing] = useState<Employee | null>(null);
   const [role, setRole] = useState<Role>("CCR Agent");
   const [permissions, setPermissions] = useState(
     structuredClone(s.permissions),
+  );
+  const changedRoles = ROLES.filter(
+    (role) =>
+      role !== "Administrator" &&
+      MODULES.some((module) =>
+        PERMISSIONS.some(
+          (permission) =>
+            permissions[role][module].includes(permission) !==
+            s.permissions[role][module].includes(permission),
+        ),
+      ),
+  );
+  const permissionDraft = useUnsavedDraft(
+    changedRoles.length > 0,
+    "role permissions",
   );
   return (
     <>
@@ -219,8 +241,23 @@ export function UsersPage() {
           <div className="modal-actions">
             <Btn
               variant="primary"
-              disabled={!can(s, "users", "Manage")}
-              onClick={() => commit({ type: "permissions.save", permissions })}
+              disabled={!changedRoles.length || !can(s, "users", "Manage")}
+              onClick={() =>
+                requestConfirmation({
+                  title: "Update role permissions?",
+                  description: `This can grant or remove module and action access for users in these roles: ${changedRoles.join(", ")}.`,
+                  confirmLabel: "Update permissions",
+                  variant: "warning",
+                  onConfirm: () => {
+                    const result = commit(
+                      { type: "permissions.save", permissions },
+                      { requirePersistence: true },
+                    );
+                    if (result.ok) permissionDraft.clearDraft();
+                    return result;
+                  },
+                })
+              }
             >
               <Save size={14} />
               Save permissions
@@ -240,12 +277,24 @@ function UserForm({
   onClose: () => void;
 }) {
   const { state: s, commit } = useData();
+  const router = useRouter();
+  const { followLink } = useDraftNavigation();
+  const { requestConfirmation } = useConfirmation();
   const [v, setV] = useState(value);
+  const { dismiss, clearDraft } = useUnsavedDraft(
+    JSON.stringify(v) !== JSON.stringify(value),
+    value.name ? `the user record for ${value.name}` : "the new user",
+  );
+  const close = () => dismiss(onClose);
   const patch = (p: Partial<Employee>) => setV({ ...v, ...p });
+  const accessChanged =
+    !!value.name && (v.role !== value.role || v.officeId !== value.officeId);
+  const deactivating = !!value.name && value.active && !v.active;
+  const teamHref = "/team?employee=" + value.id + "&tab=Availability";
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={close}
       title={value.name ? "Edit " + value.name : "Add a demo user"}
       description="Local demonstration identity; no invitation or email will be sent."
     >
@@ -253,7 +302,32 @@ function UserForm({
         className="form-stack"
         onSubmit={(e) => {
           e.preventDefault();
-          if (commit({ type: "user.save", record: v }).ok) onClose();
+          const persist = () => {
+            const result = commit(
+              { type: "user.save", record: v },
+              { requirePersistence: deactivating || accessChanged },
+            );
+            if (result.ok) {
+              clearDraft();
+              onClose();
+            }
+            return result;
+          };
+          if (!deactivating && !accessChanged) {
+            persist();
+            return;
+          }
+          requestConfirmation({
+            title: deactivating ? "Deactivate user?" : "Update user access?",
+            description: deactivating
+              ? `“${value.name}” will no longer be available as an active demo identity.`
+              : `Saving the role and office changes for “${value.name}” can change which modules, records, and actions they can access.`,
+            confirmLabel: deactivating
+              ? "Deactivate user"
+              : "Update user access",
+            variant: "warning",
+            onConfirm: persist,
+          });
         }}
       >
         <Field label="Full name" required>
@@ -312,7 +386,10 @@ function UserForm({
         {value.name && can(s, "team") && (
           <Link
             className="text-link"
-            href={"/team?employee=" + value.id + "&tab=Availability"}
+            href={teamHref}
+            onNavigate={(event) =>
+              followLink(event, () => router.push(teamHref))
+            }
           >
             Manage availability, capacity, and schedule in Team Management
           </Link>
@@ -326,7 +403,7 @@ function UserForm({
           Account active
         </label>
         <div className="modal-actions">
-          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn onClick={close}>Cancel</Btn>
           <Btn type="submit" variant="primary">
             Save user
           </Btn>
@@ -378,16 +455,31 @@ type SettingsSection = (typeof SETTINGS_GROUPS)[number]["sections"][number];
 export function SettingsPage() {
   const app = useData();
   const { state: s, commit, reset, recover } = app;
+  const { requestConfirmation } = useConfirmation();
+  const { leave } = useDraftNavigation();
   const [section, setSection] = useState<SettingsSection>("General Settings");
   const [draft, setDraft] = useState<Settings>(structuredClone(s.settings));
-  const [resetting, setResetting] = useState(false);
   const [policy, setPolicy] = useState<SlaPolicy | null>(null);
   const [office, setOffice] = useState<Office | null>(null);
   const [newValue, setNewValue] = useState("");
   const [deptName, setDeptName] = useState("");
   const [policyCategory, setPolicyCategory] = useState("");
+  const settingsKey = (settings: Settings) =>
+    JSON.stringify({
+      ...settings,
+      workingDays: [...settings.workingDays].sort(),
+    });
+  const settingsDraft = useUnsavedDraft(
+    settingsKey(draft) !== settingsKey(s.settings),
+    "workspace settings",
+  );
+  useUnsavedDraft(!!deptName.trim(), "the new department");
+  useUnsavedDraft(!!newValue.trim(), "the new catalog value");
   const patch = (p: Partial<Settings>) => setDraft({ ...draft, ...p });
-  const saveSettings = () => commit({ type: "settings.save", record: draft });
+  const saveSettings = () => {
+    if (commit({ type: "settings.save", record: draft }).ok)
+      settingsDraft.clearDraft();
+  };
   return (
     <>
       <Header
@@ -413,7 +505,11 @@ export function SettingsPage() {
                     type="button"
                     className={section === item ? "active" : ""}
                     aria-current={section === item ? "true" : undefined}
-                    onClick={() => setSection(item)}
+                    onClick={() => {
+                      if (section === "Profile Settings" && item !== section)
+                        leave(() => setSection(item), "profile");
+                      else setSection(item);
+                    }}
                   >
                     {item}
                   </button>
@@ -464,9 +560,14 @@ export function SettingsPage() {
                     Download data backup
                   </Btn>
                   {currentUser(s).role === "Administrator" && (
-                    <Btn variant="danger" onClick={() => setResetting(true)}>
+                    <Btn
+                      variant="danger"
+                      onClick={() =>
+                        requestConfirmation(demoResetConfirmation(reset))
+                      }
+                    >
                       <RotateCcw size={14} />
-                      Reset Demo Data
+                      Reset demo data
                     </Btn>
                   )}
                 </div>
@@ -890,14 +991,6 @@ export function SettingsPage() {
           </fieldset>
         </Panel>
       </div>
-      <Confirm
-        open={resetting}
-        onClose={() => setResetting(false)}
-        title="Reset all demo data?"
-        text="This replaces local edits, attachments, reports, scenarios, and settings with a fresh fictional dataset."
-        danger
-        onConfirm={reset}
-      />
       {policy && <PolicyForm value={policy} onClose={() => setPolicy(null)} />}
       {office && <OfficeForm value={office} onClose={() => setOffice(null)} />}
     </>
@@ -912,10 +1005,15 @@ function PolicyForm({
 }) {
   const { state: s, commit } = useData();
   const [v, setV] = useState(value);
+  const { dismiss, clearDraft } = useUnsavedDraft(
+    JSON.stringify(v) !== JSON.stringify(value),
+    "the SLA policy",
+  );
+  const close = () => dismiss(onClose);
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={close}
       title="Configure SLA policy"
       description="The selected category and priority identify one applicable policy."
     >
@@ -923,7 +1021,10 @@ function PolicyForm({
         className="form-stack"
         onSubmit={(e) => {
           e.preventDefault();
-          if (commit({ type: "policy.save", record: v }).ok) onClose();
+          if (commit({ type: "policy.save", record: v }).ok) {
+            clearDraft();
+            onClose();
+          }
         }}
       >
         <Field label="Category">
@@ -974,7 +1075,7 @@ function PolicyForm({
           Policy enabled
         </label>
         <div className="modal-actions">
-          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn onClick={close}>Cancel</Btn>
           <Btn variant="primary" type="submit">
             Save policy
           </Btn>
@@ -992,13 +1093,21 @@ function OfficeForm({
 }) {
   const { commit } = useData();
   const [v, setV] = useState(value);
+  const { dismiss, clearDraft } = useUnsavedDraft(
+    JSON.stringify(v) !== JSON.stringify(value),
+    "the partner office",
+  );
+  const close = () => dismiss(onClose);
   return (
-    <Modal open onClose={onClose} title="Partner office details">
+    <Modal open onClose={close} title="Partner office details">
       <form
         className="form-stack"
         onSubmit={(e) => {
           e.preventDefault();
-          if (commit({ type: "office.save", record: v }).ok) onClose();
+          if (commit({ type: "office.save", record: v }).ok) {
+            clearDraft();
+            onClose();
+          }
         }}
       >
         {(
@@ -1021,7 +1130,7 @@ function OfficeForm({
           </Field>
         ))}
         <div className="modal-actions">
-          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn onClick={close}>Cancel</Btn>
           <Btn variant="primary" type="submit">
             Save office
           </Btn>

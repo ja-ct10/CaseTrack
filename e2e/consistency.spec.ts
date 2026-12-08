@@ -297,6 +297,10 @@ test("scheduled reports are generated once and scenario changes preserve employe
     await page
       .getByRole("button", { name: "Run due workflows", exact: true })
       .click();
+    await page
+      .getByRole("alertdialog", { name: "Run due workflows?" })
+      .getByRole("button", { name: "Run due workflows", exact: true })
+      .click();
     await expect(
       page.getByRole("tab", { name: "Execution Logs", exact: true }),
     ).toHaveAttribute("aria-selected", "true");

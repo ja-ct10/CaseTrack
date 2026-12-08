@@ -1,7 +1,7 @@
 "use client";
 import Image from "next/image";
 import { useState, type ChangeEvent } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, type FieldPathValue } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import {
@@ -52,14 +52,22 @@ import {
   Avatar,
   Badge,
   Btn,
-  Confirm,
   Empty,
   Field,
   Modal,
   Panel,
   Select,
   Tabs,
+  useConfirmation,
 } from "./shared";
+import {
+  caseAssignmentConfirmation,
+  caseStatusConfirmation,
+} from "./confirmation-actions";
+import {
+  useDraftNavigation,
+  useUnsavedDraft,
+} from "./workflow-builder/workflow-navigation";
 const caseSchema = z.object({
   subject: z.string().trim().min(5, "Use at least five characters."),
   description: z
@@ -92,6 +100,7 @@ export function CaseForm({
   demo?: boolean;
 }) {
   const { state: s, commit, openCase } = useData();
+  const { requestConfirmation } = useConfirmation();
   const user = currentUser(s);
   const agent = user.role === "CCR Agent";
   const form = useForm<CaseFields>({
@@ -121,6 +130,17 @@ export function CaseForm({
       notes: "",
     },
   });
+  const { dismiss, clearDraft } = useUnsavedDraft(
+    form.formState.isDirty,
+    record ? `case ${record.id}` : "the new case",
+    () => form.reset(),
+    record ? "case" : undefined,
+  );
+  const close = () => dismiss(onClose);
+  const setField = <K extends keyof CaseFields>(
+    name: K,
+    value: FieldPathValue<CaseFields, K>,
+  ) => form.setValue(name, value, { shouldDirty: true });
   const values = form.watch();
   const policy = s.policies.find(
     (p) =>
@@ -147,13 +167,35 @@ export function CaseForm({
           ? record.dueAt
           : fromInput(v.dueAt),
     };
-    const result = record
-      ? commit({ type: "case.edit", id: record.id, patch: input })
-      : commit({ type: "case.create", input });
-    if (result.ok) {
-      onClose();
-      if (result.id) openCase(result.id);
-    }
+    const reassigning =
+      !!record &&
+      (input.agentId !== record.agentId ||
+        input.departmentId !== record.departmentId);
+    const persist = () => {
+      const result = record
+        ? commit(
+            { type: "case.edit", id: record.id, patch: input },
+            { requirePersistence: reassigning },
+          )
+        : commit({ type: "case.create", input });
+      if (result.ok) {
+        clearDraft();
+        onClose();
+        if (result.id) openCase(result.id);
+      }
+      return result;
+    };
+    if (record && reassigning) {
+      const assignee = s.employees.find((u) => u.id === input.agentId);
+      requestConfirmation(
+        caseAssignmentConfirmation(
+          record.id,
+          input.agentId !== record.agentId ? assignee?.name || "" : "",
+          departmentName(s, input.departmentId),
+          persist,
+        ),
+      );
+    } else persist();
   });
   const input = (
     name: keyof CaseFields,
@@ -162,7 +204,7 @@ export function CaseForm({
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={close}
       title={record ? "Edit case" : "Create a new case"}
       description="Capture the concern once. All related modules update from this record."
       wide
@@ -223,7 +265,7 @@ export function CaseForm({
           <Field label="Category" required>
             <Select
               value={values.category}
-              onChange={(v) => form.setValue("category", v)}
+              onChange={(v) => setField("category", v)}
               options={s.categories}
               placeholder=""
             />
@@ -231,7 +273,7 @@ export function CaseForm({
           <Field label="Source" required>
             <Select
               value={values.source}
-              onChange={(v) => form.setValue("source", v)}
+              onChange={(v) => setField("source", v)}
               options={s.sources}
               placeholder=""
             />
@@ -240,7 +282,7 @@ export function CaseForm({
             <Select
               value={values.priority}
               onChange={(v) =>
-                form.setValue("priority", v as CaseFields["priority"])
+                setField("priority", v as CaseFields["priority"])
               }
               options={[...PRIORITIES]}
               placeholder=""
@@ -250,8 +292,8 @@ export function CaseForm({
             <Select
               value={values.departmentId}
               onChange={(v) => {
-                form.setValue("departmentId", v);
-                form.setValue("agentId", "");
+                setField("departmentId", v);
+                setField("agentId", "");
               }}
               disabled={agent}
               options={s.departments.map((d) => ({
@@ -264,7 +306,7 @@ export function CaseForm({
           <Field label="Assigned agent">
             <Select
               value={values.agentId}
-              onChange={(v) => form.setValue("agentId", v)}
+              onChange={(v) => setField("agentId", v)}
               disabled={agent}
               options={eligible.map((u) => ({ value: u.id, label: u.name }))}
               placeholder="Automatic assignment / unassigned"
@@ -273,7 +315,7 @@ export function CaseForm({
               <button
                 className="text-link"
                 type="button"
-                onClick={() => form.setValue("agentId", suggestion.id)}
+                onClick={() => setField("agentId", suggestion.id)}
               >
                 Suggested: {suggestion.name}
               </button>
@@ -334,7 +376,7 @@ export function CaseForm({
           (512 KiB/file).
         </p>
         <div className="modal-actions">
-          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn onClick={close}>Cancel</Btn>
           <Btn
             type="submit"
             variant="primary"
@@ -359,7 +401,7 @@ export function ActionForm({
 }) {
   const { state: s, commit } = useData();
   const user = currentUser(s);
-  const [value, set] = useState<ActionItem>(
+  const [initial] = useState<ActionItem>(
     () =>
       record || {
         id: uid("action"),
@@ -379,11 +421,19 @@ export function ActionForm({
         notes: "",
       },
   );
+  const [value, set] = useState(initial);
+  const { dismiss, clearDraft } = useUnsavedDraft(
+    JSON.stringify(value) !== JSON.stringify(initial),
+    record ? "the action item" : "the new action item",
+    () => set(initial),
+    caseId ? "case" : undefined,
+  );
+  const close = () => dismiss(onClose);
   const patch = (v: Partial<ActionItem>) => set({ ...value, ...v });
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={close}
       title={record ? "Edit action item" : "Schedule an action"}
       description="This action will appear in the shared Action Center."
     >
@@ -391,7 +441,10 @@ export function ActionForm({
         className="form-stack"
         onSubmit={(e) => {
           e.preventDefault();
-          if (commit({ type: "action.save", record: value }).ok) onClose();
+          if (commit({ type: "action.save", record: value }).ok) {
+            clearDraft();
+            onClose();
+          }
         }}
       >
         <Field label="Related case" required>
@@ -474,7 +527,7 @@ export function ActionForm({
           />
         </Field>
         <div className="modal-actions">
-          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn onClick={close}>Cancel</Btn>
           <Btn variant="primary" type="submit">
             Save action
           </Btn>
@@ -495,7 +548,7 @@ export function EndorsementForm({
   const { state: s, commit } = useData();
   const user = currentUser(s);
   const partner = user.role === "Partner Office Staff";
-  const [value, set] = useState<Endorsement>(
+  const [initial] = useState<Endorsement>(
     () =>
       record || {
         id: uid("END"),
@@ -513,11 +566,19 @@ export function EndorsementForm({
         response: "",
       },
   );
+  const [value, set] = useState(initial);
+  const { dismiss, clearDraft } = useUnsavedDraft(
+    JSON.stringify(value) !== JSON.stringify(initial),
+    record ? `endorsement ${record.id}` : "the new endorsement",
+    () => set(initial),
+    caseId ? "case" : undefined,
+  );
+  const close = () => dismiss(onClose);
   const patch = (v: Partial<Endorsement>) => set({ ...value, ...v });
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={close}
       title={record ? "Update endorsement" : "Endorse a case"}
       description="Keep partner coordination linked to the original case."
     >
@@ -525,7 +586,10 @@ export function EndorsementForm({
         className="form-stack"
         onSubmit={(e) => {
           e.preventDefault();
-          if (commit({ type: "endorsement.save", record: value }).ok) onClose();
+          if (commit({ type: "endorsement.save", record: value }).ok) {
+            clearDraft();
+            onClose();
+          }
         }}
       >
         <Field label="Related case" required>
@@ -599,7 +663,7 @@ export function EndorsementForm({
           />
         </Field>
         <div className="modal-actions">
-          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn onClick={close}>Cancel</Btn>
           <Btn variant="primary" type="submit">
             {record ? "Save endorsement" : "Create endorsement"}
           </Btn>
@@ -615,8 +679,16 @@ export function CaseDetails() {
   if (!record) return null;
   return <CaseDetailsContent key={record.id} record={record} />;
 }
+const EMPTY_RESOLUTION: Resolution = {
+  summary: "",
+  rootCause: "",
+  finalAction: "",
+  closingNotes: "",
+};
 function CaseDetailsContent({ record: c }: { record: CaseRecord }) {
   const { state: s, now, commit, openCase } = useData();
+  const { requestConfirmation } = useConfirmation();
+  const { leave } = useDraftNavigation();
   const user = currentUser(s);
   const partner = user.role === "Partner Office Staff";
   const editable = can(s, "cases", "Edit") && !partner;
@@ -626,17 +698,55 @@ function CaseDetailsContent({ record: c }: { record: CaseRecord }) {
   const [endorse, setEndorse] = useState<Endorsement | boolean>(false);
   const [note, setNote] = useState("");
   const [status, setStatus] = useState<Status | "">("");
-  const [confirmation, setConfirmation] = useState<Status | "">("");
-  const [agent, setAgent] = useState(c.agentId);
-  const [dept, setDept] = useState(c.departmentId);
+  const [assignment, setAssignment] = useState<{
+    agent: string;
+    dept: string;
+  } | null>(null);
+  const { agent, dept } = assignment ?? {
+    agent: c.agentId,
+    dept: c.departmentId,
+  };
+  const assignmentChanged = agent !== c.agentId || dept !== c.departmentId;
   const [resolution, setResolution] = useState<Resolution>(
-    c.resolution || {
-      summary: "",
-      rootCause: "",
-      finalAction: "",
-      closingNotes: "",
-    },
+    c.resolution || EMPTY_RESOLUTION,
   );
+  useUnsavedDraft(!!note, `the note for ${c.id}`, () => setNote(""), "case");
+  const assignmentDraft = useUnsavedDraft(
+    assignmentChanged,
+    `the assignment for ${c.id}`,
+    () => setAssignment(null),
+    "case",
+  );
+  const resolutionDraft = useUnsavedDraft(
+    JSON.stringify(resolution) !==
+      JSON.stringify(c.resolution || EMPTY_RESOLUTION),
+    `the resolution for ${c.id}`,
+    () => setResolution(c.resolution || EMPTY_RESOLUTION),
+    "case",
+  );
+  const requestTransition = (next: Status) => {
+    requestConfirmation(
+      caseStatusConfirmation(c.id, next, () => {
+        const result = commit(
+          {
+            type: "case.transition",
+            id: c.id,
+            status: next,
+            resolution: next === "Resolved" ? resolution : undefined,
+          },
+          { requirePersistence: true },
+        );
+        if (result.ok) {
+          setStatus("");
+          if (next === "Resolved") {
+            resolutionDraft.clearDraft();
+            setTab("Overview");
+          }
+        }
+        return result;
+      }),
+    );
+  };
   const files = s.files.filter((f) => f.caseId === c.id);
   const endorsements = s.endorsements.filter(
     (e) => e.caseId === c.id && (!partner || e.officeId === user.officeId),
@@ -670,7 +780,7 @@ function CaseDetailsContent({ record: c }: { record: CaseRecord }) {
     <>
       <Modal
         open
-        onClose={() => openCase(null)}
+        onClose={() => leave(() => openCase(null), "case")}
         title={c.id}
         description="Case workspace"
         side
@@ -772,10 +882,7 @@ function CaseDetailsContent({ record: c }: { record: CaseRecord }) {
                     <Field label="Department">
                       <Select
                         value={dept}
-                        onChange={(v) => {
-                          setDept(v);
-                          setAgent("");
-                        }}
+                        onChange={(v) => setAssignment({ dept: v, agent: "" })}
                         options={s.departments.map((d) => ({
                           value: d.id,
                           label: d.name,
@@ -786,7 +893,7 @@ function CaseDetailsContent({ record: c }: { record: CaseRecord }) {
                     <Field label="Agent">
                       <Select
                         value={agent}
-                        onChange={setAgent}
+                        onChange={(agent) => setAssignment({ dept, agent })}
                         options={s.employees
                           .filter(
                             (u) =>
@@ -802,14 +909,33 @@ function CaseDetailsContent({ record: c }: { record: CaseRecord }) {
                   <div className="row mt">
                     <Btn
                       variant="primary"
-                      disabled={!agent}
+                      disabled={
+                        !agent || (!assignmentChanged && c.status !== "New")
+                      }
                       onClick={() =>
-                        commit({
-                          type: "case.assign",
-                          id: c.id,
-                          agentId: agent,
-                          departmentId: dept,
-                        })
+                        requestConfirmation(
+                          caseAssignmentConfirmation(
+                            c.id,
+                            employeeName(s, agent),
+                            departmentName(s, dept),
+                            () => {
+                              const result = commit(
+                                {
+                                  type: "case.assign",
+                                  id: c.id,
+                                  agentId: agent,
+                                  departmentId: dept,
+                                },
+                                { requirePersistence: true },
+                              );
+                              if (result.ok) {
+                                assignmentDraft.clearDraft();
+                                setAssignment(null);
+                              }
+                              return result;
+                            },
+                          ),
+                        )
                       }
                     >
                       <UserRound size={14} />
@@ -818,7 +944,12 @@ function CaseDetailsContent({ record: c }: { record: CaseRecord }) {
                     {suggestedAgent(s, dept) && (
                       <Btn
                         variant="ghost"
-                        onClick={() => setAgent(suggestedAgent(s, dept)!.id)}
+                        onClick={() =>
+                          setAssignment({
+                            dept,
+                            agent: suggestedAgent(s, dept)!.id,
+                          })
+                        }
                       >
                         Use suggested agent
                       </Btn>
@@ -843,14 +974,14 @@ function CaseDetailsContent({ record: c }: { record: CaseRecord }) {
                           setTab("Resolution");
                         } else if (status === "Endorsed") {
                           setEndorse(true);
-                        } else setConfirmation(status);
+                        } else if (status) requestTransition(status);
                       }}
                     >
                       Update status
                     </Btn>
                   </div>
                   <p className="muted text-xs mt">
-                    Closing a case completes its remaining action items.
+                    Closing a case completes its pending action items.
                   </p>
                 </Panel>
               )}
@@ -1055,15 +1186,7 @@ function CaseDetailsContent({ record: c }: { record: CaseRecord }) {
               className="form-stack"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (
-                  commit({
-                    type: "case.transition",
-                    id: c.id,
-                    status: "Resolved",
-                    resolution,
-                  }).ok
-                )
-                  setTab("Overview");
+                requestTransition("Resolved");
               }}
             >
               {c.resolvedAt && (
@@ -1119,12 +1242,12 @@ function CaseDetailsContent({ record: c }: { record: CaseRecord }) {
                   {c.status === "Resolved" && (
                     <Btn
                       variant="primary"
-                      onClick={() => setConfirmation("Closed")}
+                      onClick={() => requestTransition("Closed")}
                     >
                       Close case
                     </Btn>
                   )}
-                  <Btn onClick={() => setConfirmation("Reopened")}>
+                  <Btn onClick={() => requestTransition("Reopened")}>
                     <RotateCcw size={14} />
                     Reopen case
                   </Btn>
@@ -1143,21 +1266,6 @@ function CaseDetailsContent({ record: c }: { record: CaseRecord }) {
           onClose={() => setEndorse(false)}
         />
       )}
-      <Confirm
-        open={!!confirmation}
-        onClose={() => setConfirmation("")}
-        title={"Move case to " + confirmation + "?"}
-        text={
-          confirmation === "Closed"
-            ? "This completes remaining action items. The case history is preserved."
-            : "This change is recorded in the case activity timeline."
-        }
-        onConfirm={() => {
-          if (confirmation)
-            commit({ type: "case.transition", id: c.id, status: confirmation });
-          setStatus("");
-        }}
-      />
     </>
   );
 }

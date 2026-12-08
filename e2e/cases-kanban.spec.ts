@@ -93,14 +93,16 @@ test("Kanban orders drops, dropdown moves and confirmed case details moves at th
       .selectOption("Pending");
     await detail.getByRole("button", { name: "Update status" }).click();
   };
-  const confirm = page.getByRole("dialog", { name: "Move case to Pending?" });
+  const confirm = page.getByRole("alertdialog", {
+    name: "Update case status?",
+  });
   await startMove();
   await confirm.getByRole("button", { name: "Cancel" }).click();
   await expect(detail.locator(".case-detail-head .badge").first()).toHaveText(
     "In Progress",
   );
   await startMove();
-  await confirm.getByRole("button", { name: "Confirm" }).click();
+  await confirm.getByRole("button", { name: "Move to pending" }).click();
   await detail.getByRole("button", { name: "Close", exact: true }).click();
   const expected = [third.id, second.id, first.id, newer.id, older.id];
   await expectOrder(page, "Pending", expected);
@@ -130,15 +132,18 @@ test("confirmed bulk changes appear above existing cards when switching back to 
     page.getByRole("checkbox", { name: "Select " + id, exact: true });
   const bulk = page.getByRole("group", { name: "Bulk case actions" });
   const apply = bulk.getByRole("button", { name: "Apply" });
-  const confirm = page.getByRole("dialog", { name: "Apply bulk update?" });
+  const confirm = page.getByRole("alertdialog", { name: "Apply bulk update?" });
   await select(first.id).check();
   await select(existing.id).check();
   await bulk
     .getByRole("combobox", { name: "Bulk status" })
     .selectOption("Pending");
   await apply.click();
-  await confirm.getByRole("button", { name: "Confirm" }).click();
-  await expect(page.getByText("Cannot move Pending to Pending.")).toBeVisible();
+  await confirm.getByRole("button", { name: "Apply update" }).click();
+  await expect(confirm.getByRole("alert")).toHaveText(
+    "Cannot move Pending to Pending.",
+  );
+  await confirm.getByRole("button", { name: "Cancel" }).click();
   await view(page, "Kanban");
   await expectOrder(page, "Pending", [existing.id]);
 
@@ -152,9 +157,32 @@ test("confirmed bulk changes appear above existing cards when switching back to 
   await confirm.getByRole("button", { name: "Cancel" }).click();
   await expect(select(first.id)).toBeChecked();
   await apply.click();
-  await confirm.getByRole("button", { name: "Confirm" }).click();
+  await confirm.getByRole("button", { name: "Apply update" }).click();
   await view(page, "Kanban");
   await expectOrder(page, "Pending", [second.id, first.id, existing.id]);
+});
+
+test("Kanban closes and reopens a case only after confirmation", async ({
+  page,
+}) => {
+  const state = fixture("Resolved");
+  const [record] = state.cases;
+  await goToCases(page, state);
+  await view(page, "Kanban");
+  const close = page.getByRole("alertdialog", { name: "Close case?" });
+  await move(page, record.id).selectOption("Closed");
+  await expect(close).toHaveAccessibleDescription(/pending action items/);
+  await close.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expectOrder(page, "Resolved", [record.id]);
+  await move(page, record.id).selectOption("Closed");
+  await close.getByRole("button", { name: "Close case", exact: true }).click();
+  await expectOrder(page, "Closed", [record.id]);
+  await move(page, record.id).selectOption("Reopened");
+  await page
+    .getByRole("alertdialog", { name: "Reopen case?" })
+    .getByRole("button", { name: "Reopen case", exact: true })
+    .click();
+  await expectOrder(page, "Reopened", [record.id]);
 });
 
 test("event-driven workflow moves update Kanban and unrelated edits preserve received-date order", async ({

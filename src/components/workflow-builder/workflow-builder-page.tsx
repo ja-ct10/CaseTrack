@@ -34,7 +34,8 @@ import {
   type WorkflowIssue,
 } from "@/lib/workflow-definition";
 import type { AppState, Workflow } from "@/lib/types";
-import { Badge, Btn, Empty, IconBtn } from "../shared";
+import { Badge, Btn, Empty, IconBtn, useConfirmation } from "../shared";
+import { workflowStateConfirmation } from "../confirmation-actions";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "../ui/sheet";
 import { WorkflowCanvas } from "./workflow-canvas";
 import { WorkflowInspector } from "./workflow-inspector";
@@ -53,7 +54,7 @@ import {
   type WorkflowDraft,
   type WorkflowDrag,
 } from "./workflow-editor";
-import { useWorkflowDraftGuard } from "./workflow-navigation";
+import { useDraftNavigation, useUnsavedDraft } from "./workflow-navigation";
 
 const desktopMedia = "(min-width: 1170px)";
 function useMediaQuery(query: string) {
@@ -123,6 +124,8 @@ function WorkflowEditor({
 }) {
   const router = useRouter();
   const { commit } = useData();
+  const { requestConfirmation } = useConfirmation();
+  const { leave } = useDraftNavigation();
   const [history, setHistory] = useState<History>(() => ({
     past: [],
     present: createDraft(workflow, state.currentUserId),
@@ -149,7 +152,7 @@ function WorkflowEditor({
   const draft = history.present;
   const record = workflowRecord(draft);
   const dirty = original !== JSON.stringify(record);
-  const { clearDirty, confirmLeave } = useWorkflowDraftGuard(dirty);
+  const { clearDraft } = useUnsavedDraft(dirty, "the workflow");
   const issues = validateWorkflow(state, record);
   const selection =
     typeof selected === "object" &&
@@ -364,19 +367,27 @@ function WorkflowEditor({
     if (issues.length) openIssue(issues[0]);
     return issues.length === 0;
   };
-  const save = () => {
-    if (!validate()) return;
+  const persist = () => {
     const result = commit(
       { type: "workflow.save", record, intent: workflow ? "edit" : undefined },
-      true,
+      { quiet: true },
     );
     if (!result.ok) {
       setValidated(false);
-      return;
+      return result;
     }
-    clearDirty();
+    clearDraft();
     toast.success("Workflow saved");
     router.replace("/workflows");
+    return result;
+  };
+  const save = () => {
+    if (!validate()) return;
+    if (record.active !== (workflow?.active ?? false))
+      requestConfirmation(
+        workflowStateConfirmation(record.name, record.active, persist),
+      );
+    else persist();
   };
   const toggleLibrary = () => {
     if (libraryOpen) setLibraryOpen(false);
@@ -424,7 +435,6 @@ function WorkflowEditor({
       onDuplicate={() => changeBranch("duplicate")}
       onRemove={() => changeBranch("remove")}
       onBlur={endGroup}
-      confirmLeave={confirmLeave}
     />
   );
   return (
@@ -432,9 +442,7 @@ function WorkflowEditor({
       <header className="workflow-builder-header">
         <div className="workflow-builder-heading">
           <Btn
-            onClick={() => {
-              if (confirmLeave()) router.push("/workflows");
-            }}
+            onClick={() => leave(() => router.push("/workflows"))}
             className="icon-btn workflow-back"
             aria-label="Back to Workflows"
           >

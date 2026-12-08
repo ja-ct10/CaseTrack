@@ -1,20 +1,40 @@
 "use client";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useData } from "@/lib/store";
 import { currentUser, departmentName } from "@/lib/selectors";
-import { Avatar, Btn, Field } from "./shared";
+import { Avatar, Btn, Field, Modal } from "./shared";
+import { useUnsavedDraft } from "./workflow-builder/workflow-navigation";
 
-export function Profile() {
+export function Profile({
+  onClose,
+  children,
+}: {
+  onClose?: () => void;
+  children?: ReactNode;
+}) {
   const { state: s, commit } = useData();
   const user = currentUser(s);
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
-  return (
+  const { dismiss, clearDraft } = useUnsavedDraft(
+    name !== user.name || email !== user.email,
+    "your profile",
+    () => {
+      setName(user.name);
+      setEmail(user.email);
+    },
+    "profile",
+  );
+  const form = (
     <form
       className="form-stack"
       onSubmit={(e) => {
         e.preventDefault();
-        commit({ type: "profile.update", name, email });
+        if (commit({ type: "profile.update", name, email }).ok) {
+          clearDraft();
+          setName(name.trim());
+          setEmail(email.trim());
+        }
       }}
     >
       <div className="row">
@@ -50,5 +70,17 @@ export function Profile() {
         Save profile
       </Btn>
     </form>
+  );
+  if (!onClose) return form;
+  return (
+    <Modal
+      open
+      onClose={() => dismiss(onClose)}
+      title="Your demo profile"
+      description="Use the role switcher to experience other employee perspectives."
+    >
+      {form}
+      {children}
+    </Modal>
   );
 }

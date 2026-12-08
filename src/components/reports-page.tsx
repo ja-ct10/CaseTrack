@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Bar,
   BarChart,
@@ -49,8 +49,14 @@ import {
   Panel,
   Select,
   Tabs,
+  useConfirmation,
+  type ConfirmAction,
 } from "./shared";
 import { Chart } from "./dashboard";
+import {
+  useDraftNavigation,
+  useUnsavedDraft,
+} from "./workflow-builder/workflow-navigation";
 const COLUMNS = [
   "Case ID",
   "Subject",
@@ -65,8 +71,38 @@ const COLUMNS = [
   "Resolution Deadline",
   "SLA Status",
 ];
+const reportDraftKey = (
+  { name, type, columns, charts }: ReportConfig,
+  format: Report["format"],
+) => JSON.stringify({ name, type, columns, charts, format });
+
+function scheduleConfirmation(
+  name: string,
+  active: boolean,
+  onConfirm: ConfirmAction,
+) {
+  const label = active ? "Activate report schedule" : "Pause report schedule";
+  return {
+    title: label + "?",
+    description: active
+      ? `“${name}” can generate reports in the demo when this schedule is due.`
+      : `“${name}” will stop generating scheduled reports until it is activated again.`,
+    confirmLabel: label,
+    variant: active ? ("standard" as const) : ("warning" as const),
+    icon: CalendarClock,
+    onConfirm,
+  };
+}
 export function ReportsPage() {
   const { state: s, commit, now } = useData();
+  const { requestConfirmation } = useConfirmation();
+  const { followLink } = useDraftNavigation();
+  const router = useRouter();
+  const simulationHref = moduleLink(
+    "workflows",
+    {},
+    { tab: "Testing & Simulation" },
+  );
   const params = useSearchParams();
   const initial = readFilters(params);
   const [tab, setTab] = useState(params.get("tab") || "Report Builder");
@@ -94,6 +130,13 @@ export function ReportsPage() {
     bucket: params.get("bucket") || undefined,
   });
   const [format, setFormat] = useState<Report["format"]>("CSV");
+  const [savedDefinition, setSavedDefinition] = useState(() =>
+    reportDraftKey(config, format),
+  );
+  const reportDraft = useUnsavedDraft(
+    reportDraftKey(config, format) !== savedDefinition,
+    "the report definition",
+  );
   const [viewingRecord, setViewing] = useState<Report | null>(null);
   const viewing = viewingRecord
     ? s.reports.find((report) => report.id === viewingRecord.id) || viewingRecord
@@ -313,7 +356,11 @@ export function ReportsPage() {
                       config,
                       format,
                     });
-                    if (result.ok) setViewing({ ...preview, id: result.id! });
+                    if (result.ok) {
+                      reportDraft.clearDraft();
+                      setSavedDefinition(reportDraftKey(config, format));
+                      setViewing({ ...preview, id: result.id! });
+                    }
                   }}
                 >
                   <FileBarChart size={15} />
@@ -406,11 +453,10 @@ export function ReportsPage() {
               {can(s, "workflows") && can(s, "workflows", "Edit") && (
                 <Link
                   className="text-link"
-                  href={moduleLink(
-                    "workflows",
-                    {},
-                    { tab: "Testing & Simulation" },
-                  )}
+                  href={simulationHref}
+                  onNavigate={(event) =>
+                    followLink(event, () => router.push(simulationHref))
+                  }
                 >
                   {" "}
                   Open Testing & Simulation
@@ -450,10 +496,17 @@ export function ReportsPage() {
                         <Btn
                           variant="ghost"
                           onClick={() =>
-                            commit({
-                              type: "schedule.save",
-                              record: { ...r, active: !r.active },
-                            })
+                            requestConfirmation(
+                              scheduleConfirmation(r.name, !r.active, () =>
+                                commit(
+                                  {
+                                    type: "schedule.save",
+                                    record: { ...r, active: !r.active },
+                                  },
+                                  { requirePersistence: true },
+                                ),
+                              ),
+                            )
                           }
                         >
                           {r.active ? "Pause" : "Activate"}
@@ -584,13 +637,19 @@ function ScheduleForm({
   value: ReportSchedule;
   onClose: () => void;
 }) {
-  const { commit } = useData();
+  const { state, commit } = useData();
+  const { requestConfirmation } = useConfirmation();
   const [v, setV] = useState(value);
+  const { dismiss, clearDraft } = useUnsavedDraft(
+    JSON.stringify(v) !== JSON.stringify(value),
+    value.name ? `report schedule “${value.name}”` : "the new report schedule",
+  );
+  const close = () => dismiss(onClose);
   const patch = (p: Partial<ReportSchedule>) => setV({ ...v, ...p });
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={close}
       title="Configure report schedule"
       description="Simulated generation and delivery only."
     >
@@ -598,7 +657,24 @@ function ScheduleForm({
         className="form-stack"
         onSubmit={(e) => {
           e.preventDefault();
-          if (commit({ type: "schedule.save", record: v }).ok) onClose();
+          const existing = state.schedules.find((entry) => entry.id === v.id);
+          const changesState = !!existing && existing.active !== v.active;
+          const persist = () => {
+            const result = commit(
+              { type: "schedule.save", record: v },
+              { requirePersistence: changesState },
+            );
+            if (result.ok) {
+              clearDraft();
+              onClose();
+            }
+            return result;
+          };
+          if (changesState)
+            requestConfirmation(
+              scheduleConfirmation(v.name, v.active, persist),
+            );
+          else persist();
         }}
       >
         <Field label="Schedule name" required>
@@ -699,7 +775,7 @@ function ScheduleForm({
           Schedule active
         </label>
         <div className="modal-actions">
-          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn onClick={close}>Cancel</Btn>
           <Btn type="submit" variant="primary">
             <Save size={14} />
             Save schedule

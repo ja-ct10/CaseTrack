@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useData } from "@/lib/store";
 import { Btn, Field, Select } from "./shared";
+import { useUnsavedDraft } from "./workflow-builder/workflow-navigation";
 export function EmployeeAvailability({
   employee,
 }: {
@@ -13,12 +14,21 @@ export function EmployeeAvailability({
     capacity: employee.capacity,
     schedule: employee.schedule,
   });
+  const { clearDraft } = useUnsavedDraft(
+    v.availability !== employee.availability ||
+      v.capacity !== employee.capacity ||
+      v.schedule !== employee.schedule,
+    `availability for ${employee.name}`,
+    undefined,
+    "availability",
+  );
   return (
     <form
       className="form-stack"
       onSubmit={(e) => {
         e.preventDefault();
-        commit({ type: "employee.update", id: employee.id, patch: v });
+        if (commit({ type: "employee.update", id: employee.id, patch: v }).ok)
+          clearDraft();
       }}
     >
       <Field label="Update availability">

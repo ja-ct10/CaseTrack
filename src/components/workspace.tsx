@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   ArrowRight,
   Bell,
@@ -47,13 +47,15 @@ import {
   Avatar,
   Badge,
   Btn,
-  Confirm,
+  ConfirmationProvider,
+  demoResetConfirmation,
   Empty,
   IconBtn,
   Modal,
   SavedMark,
   Select,
   Tabs,
+  useConfirmation,
 } from "./shared";
 import { CaseDetails } from "./case-tools";
 import { Profile } from "./profile";
@@ -64,8 +66,8 @@ import { ActionsPage, EndorsementsPage } from "./operations";
 import { ForecastPage, TeamPage } from "./planning-pages";
 import { WorkflowsPage } from "./workflows-page";
 import {
-  WorkflowNavigationProvider,
-  useWorkflowNavigation,
+  DraftNavigationProvider,
+  useDraftNavigation,
 } from "./workflow-builder/workflow-navigation";
 import { ReportsPage } from "./reports-page";
 import { SettingsPage, UsersPage } from "./admin-pages";
@@ -111,8 +113,17 @@ const navHref = (id: string) =>
     : "/" + id;
 const subscribeHydration = () => () => {};
 export function Workspace({ children }: { children: React.ReactNode }) {
+  return (
+    <ConfirmationProvider>
+      <DraftNavigationProvider>
+        <WorkspaceContent>{children}</WorkspaceContent>
+      </DraftNavigationProvider>
+    </ConfirmationProvider>
+  );
+}
+function WorkspaceContent({ children }: { children: React.ReactNode }) {
   const app = useApp();
-  const [recoveryReset, setRecoveryReset] = useState(false);
+  const { requestConfirmation } = useConfirmation();
   // Keep the server and first hydration render identical even if local data
   // initializes before Next.js hydrates this Suspense boundary.
   const hydrated = useSyncExternalStore(
@@ -131,26 +142,19 @@ export function Workspace({ children }: { children: React.ReactNode }) {
         {app.storageError && (
           <div className="row">
             <Btn onClick={app.recover}>Download backup</Btn>
-            <Btn variant="primary" onClick={() => setRecoveryReset(true)}>
+            <Btn
+              variant="primary"
+              onClick={() =>
+                requestConfirmation(demoResetConfirmation(app.reset, true))
+              }
+            >
               Reset demo data
             </Btn>
           </div>
         )}
-        <Confirm
-          open={recoveryReset}
-          onClose={() => setRecoveryReset(false)}
-          onConfirm={app.reset}
-          title="Reset unreadable demo data?"
-          text="Download a backup first. This replaces this browser's saved records with a fresh fictional dataset."
-          danger
-        />
       </div>
     );
-  return (
-    <WorkflowNavigationProvider>
-      <ReadyWorkspace>{children}</ReadyWorkspace>
-    </WorkflowNavigationProvider>
-  );
+  return <ReadyWorkspace>{children}</ReadyWorkspace>;
 }
 function ReadyWorkspace({ children }: { children: React.ReactNode }) {
   const { state: s, now, commit, openCase, storageError, recover } = useData();
@@ -162,7 +166,8 @@ function ReadyWorkspace({ children }: { children: React.ReactNode }) {
   const workflowRoute =
     page === "workflows" && pathname.split("/").filter(Boolean).length > 1;
   const builderRoute = /^\/workflows\/(?:new|[^/]+\/edit)\/?$/.test(pathname);
-  const { confirmLeave } = useWorkflowNavigation();
+  const { leave, followLink } = useDraftNavigation();
+  const { isConfirming } = useConfirmation();
   const nav = NAV.flatMap((g) => g.items).find((i) => i.id === page);
   const group = NAV.find((g) => g.items.some((i) => i.id === page));
   const visibleGroups = NAV.map((g) => ({
@@ -177,6 +182,7 @@ function ReadyWorkspace({ children }: { children: React.ReactNode }) {
   const [search, setSearch] = useState(false);
   const [notice, setNotice] = useState(false);
   const [profile, setProfile] = useState(false);
+  const profileTrigger = useRef<HTMLButtonElement>(null);
   const user = currentUser(s);
   const unread = s.notices.filter(
     (n) => n.userId === user.id && !n.read,
@@ -187,6 +193,7 @@ function ReadyWorkspace({ children }: { children: React.ReactNode }) {
   }, [nav, allowed, fallbackHref, retiredRoute, router]);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isConfirming()) return;
       if ((e.ctrlKey || e.metaKey) && e.key === "k") {
         e.preventDefault();
         setSearch(true);
@@ -195,14 +202,38 @@ function ReadyWorkspace({ children }: { children: React.ReactNode }) {
     };
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, []);
-  const switchUser = (id: string) => {
-    if (
-      id !== s.currentUserId &&
-      confirmLeave() &&
-      commit({ type: "user.switch", id }).ok
-    )
-      openCase(null);
+  }, [isConfirming]);
+  const switchUser = (id: string, fromProfile = false) => {
+    if (id === s.currentUserId) return;
+    leave(
+      () => {
+        const result = commit(
+          { type: "user.switch", id },
+          { requirePersistence: true },
+        );
+        if (result.ok) {
+          openCase(null);
+          setProfile(false);
+        }
+        return result;
+      },
+      undefined,
+      fromProfile ? undefined : profileTrigger.current,
+    );
+  };
+  const followSidebar = (
+    event: { preventDefault: () => void },
+    href: string,
+  ) => {
+    if (href === window.location.pathname + window.location.search) {
+      setMobile(false);
+      return;
+    }
+    const deferred = followLink(event, () => {
+      setMobile(false);
+      router.push(href);
+    });
+    if (!deferred) setMobile(false);
   };
   const brand = (
     <>
@@ -250,10 +281,7 @@ function ReadyWorkspace({ children }: { children: React.ReactNode }) {
           <Link
             href={fallbackHref}
             className="brand"
-            onNavigate={(event) => {
-              if (!confirmLeave()) event.preventDefault();
-            }}
-            onClick={() => setMobile(false)}
+            onNavigate={(event) => followSidebar(event, fallbackHref)}
           >
             {brand}
           </Link>
@@ -271,10 +299,7 @@ function ReadyWorkspace({ children }: { children: React.ReactNode }) {
                   className={"nav-item " + (page === item.id ? "active" : "")}
                   aria-current={page === item.id ? "page" : undefined}
                   title={item.name}
-                  onNavigate={(event) => {
-                    if (!confirmLeave()) event.preventDefault();
-                  }}
-                  onClick={() => setMobile(false)}
+                  onNavigate={(event) => followSidebar(event, navHref(item.id))}
                 >
                   <item.icon size={17} />
                   <span>{item.name}</span>
@@ -384,7 +409,7 @@ function ReadyWorkspace({ children }: { children: React.ReactNode }) {
             <div className="topbar-separator" />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button className="profile-trigger">
+                <button className="profile-trigger" ref={profileTrigger}>
                   <Avatar name={user.name} />
                   <div>
                     <strong>{user.name}</strong>
@@ -434,8 +459,17 @@ function ReadyWorkspace({ children }: { children: React.ReactNode }) {
               ? "page-content workflow-builder-content"
               : "page-content"
           }
-          key={pathname + "?" + params.toString() + ":" + s.currentUserId}
+          key={
+            pathname +
+            "?" +
+            params.toString() +
+            ":" +
+            s.currentUserId +
+            ":" +
+            s.seededAt
+          }
           id="main-content"
+          tabIndex={-1}
         >
           {!firstItem ? (
             <Empty
@@ -480,20 +514,9 @@ function ReadyWorkspace({ children }: { children: React.ReactNode }) {
       {search && <SearchDialog onClose={() => setSearch(false)} />}
       {notice && <NotificationCenter onClose={() => setNotice(false)} />}
       {profile && (
-        <Modal
-          open
-          onClose={() => setProfile(false)}
-          title="Your demo profile"
-          description="Use the role switcher to experience other employee perspectives."
-        >
-          <Profile key={user.id} />
-          <FieldIdentity
-            onSwitch={(id) => {
-              switchUser(id);
-              setProfile(false);
-            }}
-          />
-        </Modal>
+        <Profile key={user.id} onClose={() => setProfile(false)}>
+          <FieldIdentity onSwitch={(id) => switchUser(id, true)} />
+        </Profile>
       )}
     </div>
   );
@@ -513,9 +536,22 @@ function FieldIdentity({ onSwitch }: { onSwitch: (id: string) => void }) {
   );
 }
 function SearchDialog({ onClose }: { onClose: () => void }) {
-  const { state: s, openCase } = useData();
+  const { state: s, openCase, selectedCase } = useData();
   const router = useRouter();
-  const { confirmLeave } = useWorkflowNavigation();
+  const { leave } = useDraftNavigation();
+  const goTo = (href: string, caseId?: string) => {
+    const sameRoute =
+      href === window.location.pathname + window.location.search;
+    const navigate = () => {
+      onClose();
+      if (!sameRoute) router.push(href);
+      if (caseId) openCase(caseId);
+    };
+    if (!sameRoute) leave(navigate);
+    else if (caseId && selectedCase && caseId !== selectedCase)
+      leave(navigate, "case");
+    else navigate();
+  };
   const [query, setQuery] = useState("");
   const q = query.toLowerCase().trim();
   const cases = can(s, "cases")
@@ -559,15 +595,7 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
           <>
             <h3>Cases</h3>
             {cases.map((c) => (
-              <button
-                key={c.id}
-                onClick={() => {
-                  if (!confirmLeave()) return;
-                  onClose();
-                  router.push("/cases");
-                  openCase(c.id);
-                }}
-              >
+              <button key={c.id} onClick={() => goTo("/cases", c.id)}>
                 <FolderKanban size={16} />
                 <span>
                   <strong>{c.subject}</strong>
@@ -584,14 +612,7 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
           <>
             <h3>Employees</h3>
             {employees.map((u) => (
-              <button
-                key={u.id}
-                onClick={() => {
-                  if (!confirmLeave()) return;
-                  onClose();
-                  router.push("/team?employee=" + u.id);
-                }}
-              >
+              <button key={u.id} onClick={() => goTo("/team?employee=" + u.id)}>
                 <Avatar name={u.name} />
                 <span>
                   <strong>{u.name}</strong>
@@ -605,14 +626,7 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
           <>
             <h3>Modules</h3>
             {pages.map((i) => (
-              <button
-                key={i.id}
-                onClick={() => {
-                  if (!confirmLeave()) return;
-                  onClose();
-                  router.push(navHref(i.id));
-                }}
-              >
+              <button key={i.id} onClick={() => goTo(navHref(i.id))}>
                 <i.icon size={16} />
                 <strong>{i.name}</strong>
                 <ArrowRight size={14} />
@@ -626,9 +640,9 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
   );
 }
 function NotificationCenter({ onClose }: { onClose: () => void }) {
-  const { state: s, commit, openCase } = useData();
+  const { state: s, commit, openCase, selectedCase } = useData();
   const router = useRouter();
-  const { confirmLeave } = useWorkflowNavigation();
+  const { leave } = useDraftNavigation();
   const [tab, setTab] = useState("All");
   const [category, setCategory] = useState("");
   const notices = s.notices.filter(
@@ -674,16 +688,34 @@ function NotificationCenter({ onClose }: { onClose: () => void }) {
             className={"notification-card " + (!n.read ? "unread" : "")}
             key={n.id}
             onClick={() => {
-              commit({ type: "notice.read", id: n.id });
-              onClose();
-              if (n.caseId) {
-                if (
-                  can(s, "cases") &&
-                  visibleCases(s).some((c) => c.id === n.caseId)
-                )
-                  openCase(n.caseId);
-              } else if (n.module && can(s, n.module) && confirmLeave())
-                router.push(navHref(n.module));
+              const caseId =
+                n.caseId &&
+                can(s, "cases") &&
+                visibleCases(s).some((c) => c.id === n.caseId)
+                  ? n.caseId
+                  : undefined;
+              const href =
+                !n.caseId && n.module && can(s, n.module)
+                  ? navHref(n.module)
+                  : undefined;
+              const changesRoute =
+                href &&
+                href !== window.location.pathname + window.location.search;
+              const activate = () => {
+                const result = commit(
+                  { type: "notice.read", id: n.id },
+                  { requirePersistence: Boolean(changesRoute) },
+                );
+                if (!result.ok) return result;
+                onClose();
+                if (caseId) openCase(caseId);
+                if (changesRoute) router.push(href);
+                return result;
+              };
+              if (changesRoute) leave(activate);
+              else if (caseId && selectedCase && caseId !== selectedCase)
+                leave(activate, "case");
+              else activate();
             }}
           >
             <span className="notification-icon">

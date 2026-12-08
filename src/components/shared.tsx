@@ -1,8 +1,13 @@
 "use client";
 import {
+  createContext,
+  useCallback,
+  useContext,
   useMemo,
+  useRef,
   useState,
   useEffect,
+  useLayoutEffect,
   type ReactElement,
   type ReactNode,
   type RefObject,
@@ -14,13 +19,18 @@ import {
   ArrowUpDown,
   ArrowUpRight,
   Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Columns3,
+  CircleAlert,
   FileSearch,
   HelpCircle,
+  LoaderCircle,
+  RotateCcw,
   Search,
   X,
+  Trash2,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -55,6 +65,7 @@ import {
   DropdownMenuCheckboxItem,
 } from "./ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import type { ActionResult } from "@/lib/store";
 export function Btn({
   children,
   variant = "secondary",
@@ -454,37 +465,227 @@ export function Modal({
     </Dialog>
   );
 }
-export function Confirm({
-  open,
-  onClose,
-  onConfirm,
-  title,
-  text,
-  danger = false,
-}: {
-  open: boolean;
-  onClose: () => void;
-  onConfirm: () => void;
+export type ConfirmAction = () =>
+  ActionResult | void | Promise<ActionResult | void>;
+
+export type Confirmation = {
   title: string;
-  text: string;
-  danger?: boolean;
-}) {
+  description: string;
+  confirmLabel: string;
+  cancelLabel?: string;
+  variant?: "standard" | "warning" | "destructive";
+  icon?: LucideIcon;
+  iconTone?: Confirmation["variant"];
+  onConfirm: ConfirmAction;
+  onCancel?: () => void;
+  returnFocus?: HTMLElement | null;
+};
+
+const confirmationIcons = {
+  standard: CheckCircle2,
+  warning: CircleAlert,
+  destructive: Trash2,
+};
+
+export function Confirm({
+  title,
+  description,
+  confirmLabel,
+  cancelLabel = "Cancel",
+  variant = "standard",
+  icon: Icon = confirmationIcons[variant],
+  iconTone = variant,
+  onConfirm,
+  onCancel,
+  onClose,
+  returnFocus,
+}: Confirmation & { onClose: () => void }) {
+  const [processing, setProcessing] = useState(false);
+  const [error, setError] = useState("");
+  const running = useRef(false);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const processingStatus = useRef<HTMLParagraphElement>(null);
+  const cancel = useCallback(() => {
+    if (running.current) return;
+    onClose();
+    onCancel?.();
+  }, [onClose, onCancel]);
+  useLayoutEffect(() => {
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      // Handle Escape before Radix's document listeners for the underlying dialogs.
+      event.preventDefault();
+      event.stopPropagation();
+      cancel();
+    };
+    window.addEventListener("keydown", handleEscape, true);
+    return () => window.removeEventListener("keydown", handleEscape, true);
+  }, [cancel]);
+  const confirm = async () => {
+    if (running.current) return;
+    running.current = true;
+    setError("");
+    setProcessing(true);
+    processingStatus.current?.focus();
+    try {
+      const result = await onConfirm();
+      if (result && !result.ok) {
+        setError(result.error);
+        return;
+      }
+      onClose();
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "The action could not be completed. Try again.",
+      );
+    } finally {
+      running.current = false;
+      setProcessing(false);
+    }
+  };
   return (
-    <Modal open={open} onClose={onClose} title={title} description={text}>
-      <div className="modal-actions">
-        <Btn onClick={onClose}>Cancel</Btn>
-        <Btn
-          variant={danger ? "danger" : "primary"}
-          onClick={() => {
-            onConfirm();
-            onClose();
-          }}
+    <Dialog open onOpenChange={(open) => !open && cancel()}>
+      <DialogContent
+        role="alertdialog"
+        aria-modal="true"
+        className="confirmation-dialog"
+        overlayClassName="confirmation-overlay"
+        showCloseButton={false}
+        onInteractOutside={(event) => event.preventDefault()}
+        onEscapeKeyDown={(event) => event.preventDefault()}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          cancelButton.current?.focus({ preventScroll: true });
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (returnFocus?.isConnected && returnFocus.getClientRects().length) {
+            returnFocus.focus();
+            if (document.activeElement === returnFocus) return;
+          }
+          const openDialogs = document.querySelectorAll<HTMLElement>(
+            '[data-slot="dialog-content"][data-state="open"]',
+          );
+          (
+            openDialogs[openDialogs.length - 1] ??
+            document.querySelector<HTMLElement>("#main-content")
+          )?.focus();
+        }}
+      >
+        <div className="confirmation-heading">
+          <span className="confirmation-icon" data-tone={iconTone}>
+            <Icon size={20} aria-hidden="true" />
+          </span>
+          <div>
+            <DialogTitle>{title}</DialogTitle>
+            <DialogDescription>{description}</DialogDescription>
+          </div>
+        </div>
+        {error && (
+          <p className="confirmation-error" role="alert">
+            {error}
+          </p>
+        )}
+        <p
+          className="sr-only"
+          role="status"
+          ref={processingStatus}
+          tabIndex={-1}
         >
-          Confirm
-        </Btn>
-      </div>
-    </Modal>
+          {processing ? "Processing…" : ""}
+        </p>
+        <div className="confirmation-actions">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={cancel}
+            disabled={processing}
+            ref={cancelButton}
+          >
+            {cancelLabel}
+          </Button>
+          <Button
+            type="button"
+            variant={
+              variant === "destructive" ? "destructive-solid" : "default"
+            }
+            onClick={confirm}
+            disabled={processing}
+          >
+            {processing && (
+              <LoaderCircle
+                aria-hidden="true"
+                className="motion-safe:animate-spin"
+              />
+            )}
+            {processing ? "Processing…" : confirmLabel}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
+}
+
+const ConfirmationContext = createContext<{
+  requestConfirmation: (options: Confirmation) => void;
+  isConfirming: () => boolean;
+} | null>(null);
+
+export function ConfirmationProvider({ children }: { children: ReactNode }) {
+  const [pending, setPending] = useState<Confirmation | null>(null);
+  const busy = useRef(false);
+  const value = useMemo(
+    () => ({
+      requestConfirmation: (options: Confirmation) => {
+        if (busy.current) return;
+        busy.current = true;
+        setPending({
+          ...options,
+          returnFocus:
+            options.returnFocus ??
+            (document.activeElement instanceof HTMLElement
+              ? document.activeElement
+              : null),
+        });
+      },
+      isConfirming: () => busy.current,
+    }),
+    [],
+  );
+  const close = useCallback(() => {
+    busy.current = false;
+    setPending(null);
+  }, []);
+  return (
+    <ConfirmationContext.Provider value={value}>
+      {children}
+      {pending && <Confirm {...pending} onClose={close} />}
+    </ConfirmationContext.Provider>
+  );
+}
+
+export function useConfirmation() {
+  const context = useContext(ConfirmationContext);
+  if (!context) throw new Error("ConfirmationProvider is required.");
+  return context;
+}
+
+export function demoResetConfirmation(
+  onConfirm: ConfirmAction,
+  recovery = false,
+): Confirmation {
+  return {
+    title: "Reset all demo data?",
+    description:
+      (recovery ? "You can download a backup first. " : "") +
+      "This permanently replaces the demo data saved in this browser with a fresh fictional dataset.",
+    icon: RotateCcw,
+    variant: "destructive",
+    confirmLabel: "Reset data",
+    onConfirm,
+  };
 }
 export function FloatingBulkActionBar({
   label,

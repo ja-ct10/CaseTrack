@@ -520,8 +520,8 @@ test("case lifecycle updates linked records and report history through the UI", 
     .getByRole("button", { name: "Update status", exact: true })
     .click();
   await page
-    .getByRole("dialog", { name: "Move case to In Progress?", exact: true })
-    .getByRole("button", { name: "Confirm", exact: true })
+    .getByRole("alertdialog", { name: "Update case status?", exact: true })
+    .getByRole("button", { name: "Move to in progress", exact: true })
     .click();
   await expect(
     detail
@@ -606,11 +606,15 @@ test("case lifecycle updates linked records and report history through the UI", 
   await detail
     .getByRole("button", { name: "Record resolution", exact: true })
     .click();
+  await page
+    .getByRole("alertdialog", { name: "Resolve case?" })
+    .getByRole("button", { name: "Resolve case", exact: true })
+    .click();
   await detail.getByRole("tab", { name: "Resolution", exact: true }).click();
   await detail.getByRole("button", { name: "Close case", exact: true }).click();
   await page
-    .getByRole("dialog", { name: "Move case to Closed?", exact: true })
-    .getByRole("button", { name: "Confirm", exact: true })
+    .getByRole("alertdialog", { name: "Close case?", exact: true })
+    .getByRole("button", { name: "Close case", exact: true })
     .click();
   await expect(
     detail.locator(".case-detail-head .badge").filter({ hasText: /^Closed$/ }),
@@ -754,17 +758,17 @@ test("circular avatars and profile controls work across themes and layouts", asy
   }
   await page.goto("/settings");
   await page
-    .getByRole("button", { name: "Reset Demo Data", exact: true })
+    .getByRole("button", { name: "Reset demo data", exact: true })
     .click();
-  const reset = page.getByRole("dialog", {
+  const reset = page.getByRole("alertdialog", {
     name: "Reset all demo data?",
     exact: true,
   });
   await reset.getByRole("button", { name: "Cancel", exact: true }).click();
   await page
-    .getByRole("button", { name: "Reset Demo Data", exact: true })
+    .getByRole("button", { name: "Reset demo data", exact: true })
     .click();
-  await reset.getByRole("button", { name: "Confirm", exact: true }).click();
+  await reset.getByRole("button", { name: "Reset data", exact: true }).click();
   await expect(reset).toBeHidden();
   await expect(page.locator(".profile-trigger")).toContainText("Administrator");
   expect(
@@ -854,6 +858,10 @@ test("CSV preview rejects invalid dates and imports valid rows", async ({
   await expect(dialog).toContainText("1 valid · 1 rejected");
   await dialog
     .getByRole("button", { name: "Import valid rows", exact: true })
+    .click();
+  await page
+    .getByRole("alertdialog", { name: "Import cases?" })
+    .getByRole("button", { name: "Import cases", exact: true })
     .click();
   await page
     .getByRole("textbox", {
@@ -986,8 +994,12 @@ test("workflow editor tests both condition branches against shared records", asy
     .getByRole("combobox", { name: "Sample case", exact: true })
     .selectOption(value);
   await testModal
-    .getByRole("button", { name: "Run Test", exact: true })
+    .getByRole("button", { name: "Run test", exact: true })
     .click();
+  const runTest = page
+    .getByRole("alertdialog", { name: "Run workflow test?" })
+    .getByRole("button", { name: "Run test", exact: true });
+  await runTest.click();
   await expect(testModal.locator(".record-card")).toContainText("Success");
   const saved = await page.evaluate(() =>
     JSON.parse(localStorage.getItem("casetrack.demo.v1")!).actions.some(
@@ -1006,8 +1018,9 @@ test("workflow editor tests both condition branches against shared records", asy
     .getByRole("combobox", { name: "Sample case", exact: true })
     .selectOption(lowCase);
   await testModal
-    .getByRole("button", { name: "Run Test", exact: true })
+    .getByRole("button", { name: "Run test", exact: true })
     .click();
+  await runTest.click();
   await expect(testModal.locator(".record-card")).toContainText("Success");
   const alternate = await page.evaluate(() =>
     JSON.parse(localStorage.getItem("casetrack.demo.v1")!).actions.some(

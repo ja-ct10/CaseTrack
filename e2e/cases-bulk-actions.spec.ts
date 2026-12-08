@@ -154,7 +154,7 @@ test("confirmed status and assignment changes save and failed batches keep their
 
   const bar = bulkActions(page);
   const apply = bar.getByRole("button", { name: "Apply", exact: true });
-  const dialog = page.getByRole("dialog", { name: "Apply bulk update?" });
+  const dialog = page.getByRole("alertdialog", { name: "Apply bulk update?" });
   const checkbox = (id: string) =>
     page.getByRole("checkbox", { name: "Select " + id, exact: true });
   const status = bar.getByLabel("Bulk status");
@@ -165,10 +165,11 @@ test("confirmed status and assignment changes save and failed batches keep their
   await status.selectOption("In Progress");
   await apply.click();
   await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "Confirm" }).click();
-  await expect(
-    page.getByText("Cannot move In Progress to In Progress."),
-  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Apply update" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Cannot move In Progress to In Progress.",
+  );
+  await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(selectedCount(page)).toHaveText("2 selected");
   await expect(status).toHaveValue("In Progress");
   await expect(checkbox(first.id)).toBeChecked();
@@ -186,7 +187,7 @@ test("confirmed status and assignment changes save and failed batches keep their
   await expect(selectedCount(page)).toHaveText("2 selected");
   await expect(status).toHaveValue("In Progress");
   await apply.click();
-  await dialog.getByRole("button", { name: "Confirm" }).click();
+  await dialog.getByRole("button", { name: "Apply update" }).click();
   await expect(bar).toBeHidden();
   expect(
     (await savedCases(page, [first.id, third.id])).map(
@@ -199,7 +200,7 @@ test("confirmed status and assignment changes save and failed batches keep their
   await expect(status).toHaveValue("");
   await assignment.selectOption(assignee.id);
   await apply.click();
-  await dialog.getByRole("button", { name: "Confirm" }).click();
+  await dialog.getByRole("button", { name: "Apply update" }).click();
   await expect(bar).toBeHidden();
   expect(await savedCases(page, [first.id, third.id])).toEqual(
     [first, third].map(({ id }) => ({
@@ -234,8 +235,8 @@ test("the Cases table shows only the bulk operations each role can use", async (
   await bar.getByLabel("Bulk assignment").selectOption({ index: 1 });
   await bar.getByRole("button", { name: "Apply" }).click();
   await page
-    .getByRole("dialog", { name: "Apply bulk update?" })
-    .getByRole("button", { name: "Confirm" })
+    .getByRole("alertdialog", { name: "Apply bulk update?" })
+    .getByRole("button", { name: "Apply update" })
     .click();
   await expect(bar).toBeHidden();
 

@@ -47,7 +47,6 @@ import {
   Avatar,
   Badge,
   Btn,
-  Confirm,
   ControlTooltip,
   DataTable,
   FloatingBulkActionBar,
@@ -55,10 +54,12 @@ import {
   Modal,
   Panel,
   Select,
+  useConfirmation,
   type Col,
 } from "./shared";
 import { readCasesQuery } from "@/lib/navigation";
 import { CaseForm } from "./case-tools";
+import { caseStatusConfirmation } from "./confirmation-actions";
 import { FilterSidePanel } from "./filter-side-panel";
 import {
   CaseFilterOptions,
@@ -77,7 +78,7 @@ const BULK_STATUSES = [
   "Closed",
   "Reopened",
 ] as const satisfies readonly Status[];
-const EMPTY_BULK_DRAFT = { status: "", agentId: "", confirming: false };
+const EMPTY_BULK_DRAFT = { status: "", agentId: "" };
 const OVERVIEW_TABS = [
   { label: "All cases", bucket: "" },
   { label: "Active", bucket: "active" },
@@ -97,6 +98,7 @@ function CaseBulkActions({
   canAssign: boolean;
 }) {
   const { state, commit } = useData();
+  const { requestConfirmation } = useConfirmation();
   const [draft, setDraft] = useState(EMPTY_BULK_DRAFT);
   if (!selectedIds.length && draft !== EMPTY_BULK_DRAFT) {
     setDraft(EMPTY_BULK_DRAFT);
@@ -110,6 +112,38 @@ function CaseBulkActions({
     ? BULK_STATUSES.find((option) => option === draft.status)
     : undefined;
   const canApply = selectedIds.length > 0 && Boolean(status || assignee);
+  const requestUpdate = () => {
+    const count = selectedIds.length;
+    const changes = [
+      assignee &&
+        `Assign ${count} selected ${count === 1 ? "case" : "cases"} and their pending actions to ${assignee.name}.`,
+      status &&
+        `Set the status ${assignee ? "of those cases" : `of ${count} selected ${count === 1 ? "case" : "cases"}`} to ${status}.`,
+      status === "Closed" &&
+        "Closing the cases completes their pending action items.",
+      "The update will only save if every selected case supports the changes.",
+    ].filter(Boolean);
+    requestConfirmation({
+      title: "Apply bulk update?",
+      description: changes.join(" "),
+      confirmLabel: "Apply update",
+      variant: status === "Closed" ? "warning" : "standard",
+      onConfirm: () => {
+        const result = commit(
+          {
+            type: "case.bulk",
+            ids: selectedIds,
+            status,
+            agentId: assignee?.id,
+            departmentId: assignee?.departmentId,
+          },
+          { requirePersistence: true },
+        );
+        if (result.ok) clearSelection();
+        return result;
+      },
+    });
+  };
 
   return (
     <>
@@ -143,38 +177,10 @@ function CaseBulkActions({
             placeholder="Assign"
           />
         )}
-        <Btn
-          variant="primary"
-          disabled={!canApply}
-          onClick={() =>
-            setDraft((current) => ({ ...current, confirming: true }))
-          }
-        >
+        <Btn variant="primary" disabled={!canApply} onClick={requestUpdate}>
           Apply
         </Btn>
       </FloatingBulkActionBar>
-      <Confirm
-        open={draft.confirming && canApply}
-        onClose={() =>
-          setDraft((current) => ({ ...current, confirming: false }))
-        }
-        title="Apply bulk update?"
-        text="All selected cases must support this change. Invalid transitions reject the entire update."
-        onConfirm={() => {
-          if (
-            canApply &&
-            commit({
-              type: "case.bulk",
-              ids: selectedIds,
-              status,
-              agentId: assignee?.id,
-              departmentId: assignee?.departmentId,
-            }).ok
-          ) {
-            clearSelection();
-          }
-        }}
-      />
     </>
   );
 }
@@ -187,6 +193,7 @@ function CaseKanban({
   cutoff?: string;
 }) {
   const { state: s, commit, openCase } = useData();
+  const { requestConfirmation } = useConfirmation();
   const [dragging, setDragging] = useState("");
   const canEdit = can(s, "cases", "Edit");
   const orderedCases = useMemo(
@@ -206,7 +213,16 @@ function CaseKanban({
       );
       return;
     }
-    commit({ type: "case.transition", id: c.id, status: next });
+    if (next === "Closed" || next === "Reopened") {
+      requestConfirmation(
+        caseStatusConfirmation(c.id, next, () =>
+          commit(
+            { type: "case.transition", id: c.id, status: next },
+            { requirePersistence: true },
+          ),
+        ),
+      );
+    } else commit({ type: "case.transition", id: c.id, status: next });
   };
   return (
     <div className="kanban">
@@ -270,7 +286,7 @@ function CaseKanban({
                   <Select
                     label={"Move " + c.id}
                     value=""
-                    onChange={(v) => changeStatus(c, v as Status)}
+                    onChange={(v) => v && changeStatus(c, v as Status)}
                     options={TRANSITIONS[c.status]}
                     placeholder="Move to…"
                   />
@@ -287,6 +303,7 @@ function CaseKanban({
 
 export function CasesPage() {
   const { state: s, now, commit, openCase, refresh } = useData();
+  const { requestConfirmation } = useConfirmation();
   const params = useSearchParams();
   const router = useRouter();
   const initial = readCasesQuery(params);
@@ -304,7 +321,8 @@ export function CasesPage() {
   const [search, setSearch] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<
-    { row: number; input: CaseInput; error: string }[] | null
+    | { row: number; input: CaseInput; error: string; attemptError?: string }[]
+    | null
   >(null);
   const from = initial.from;
   const to = initial.to;
@@ -757,7 +775,7 @@ export function CasesPage() {
           open
           onClose={() => setPreview(null)}
           title="Review CSV import"
-          description="Valid rows are imported; rejected rows remain unchanged."
+          description="Review which rows are ready to import as new cases."
           wide
         >
           <div className="row spread">
@@ -800,8 +818,12 @@ export function CasesPage() {
                 <strong>
                   Row {r.row}: {r.input.subject || "(no subject)"}
                 </strong>
-                <span className={r.error ? "text-red" : "text-green"}>
-                  {r.error || "Ready to import"}
+                <span
+                  className={
+                    r.error || r.attemptError ? "text-red" : "text-green"
+                  }
+                >
+                  {r.error || r.attemptError || "Ready to import"}
                 </span>
               </div>
             ))}
@@ -812,13 +834,44 @@ export function CasesPage() {
               variant="primary"
               disabled={!preview.some((r) => !r.error)}
               onClick={() => {
-                let count = 0;
-                for (const r of preview.filter((r) => !r.error)) {
-                  if (commit({ type: "case.create", input: r.input }, true).ok)
-                    count++;
-                }
-                toast.success(count + " cases imported");
-                setPreview(null);
+                const rejected = preview.filter((row) => row.error);
+                let remaining = preview.filter((row) => !row.error);
+                requestConfirmation({
+                  title: "Import cases?",
+                  description: `The ${remaining.length} valid CSV ${remaining.length === 1 ? "row will create a new case" : "rows will create new cases"} in the demo workspace.`,
+                  confirmLabel: "Import cases",
+                  icon: FileUp,
+                  onConfirm: () => {
+                    const count = remaining.length;
+                    remaining = remaining.flatMap((row) => {
+                      const result = commit(
+                        { type: "case.create", input: row.input },
+                        { quiet: true, requirePersistence: true },
+                      );
+                      return result.ok
+                        ? []
+                        : [{ ...row, attemptError: result.error }];
+                    });
+                    const imported = count - remaining.length;
+                    if (imported)
+                      toast.success(
+                        `${imported} ${imported === 1 ? "case" : "cases"} imported`,
+                      );
+                    if (remaining.length) {
+                      setPreview(
+                        [...remaining, ...rejected].sort(
+                          (a, b) => a.row - b.row,
+                        ),
+                      );
+                      return {
+                        ok: false,
+                        error: `${remaining.length} ${remaining.length === 1 ? "row could" : "rows could"} not be imported. ${remaining[0].attemptError}`,
+                      };
+                    }
+                    setPreview(null);
+                    return { ok: true };
+                  },
+                });
               }}
             >
               Import valid rows
